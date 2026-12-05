@@ -41,7 +41,7 @@ export class DoApi {
     await this.request<void>("DELETE", apiPath);
   }
 
-  /** Last line of defence: the final URL must be exactly origin + /v2 + the path we built, nothing normalised away. */
+  /** The final URL must be exactly origin + /v2 + the path we built. Anything the URL parser would normalise is refused. */
   private buildUrl(apiPath: string, params?: Record<string, string | number>): string {
     const url = new URL(ORIGIN + PREFIX + apiPath);
     if (url.origin !== ORIGIN || url.pathname !== PREFIX + apiPath || url.search !== "" || url.hash !== "") {

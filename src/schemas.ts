@@ -1,5 +1,5 @@
 // Shared argument validators. Every value that reaches a URL path or request body is constrained here,
-// so the shapes below (integers, UUIDs, hostnames, ...) are what make path injection impossible.
+// so the shapes below (integers, UUIDs, hostnames, ...) are what keep path injection out.
 import { z } from "zod";
 import { isIP } from "node:net";
 

@@ -52,7 +52,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: toolArgs } = request.params;
   // Cast needed: SDK 1.12+ unions CallToolResult with a task-based variant that has
   // `task` as a required field; our result satisfies the CallToolResult branch at runtime.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return dispatch(name, toolArgs ?? {}, ctx) as any;
 });
 

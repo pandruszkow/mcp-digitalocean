@@ -281,7 +281,7 @@ describe("existing-resource gate", () => {
     assert.equal(t.mutations().length, 5);
   });
   test("unexpected response shape fails closed", async () => {
-    t = setup((m, p) => (m === "GET" ? { json: { something_else: {} } } : { status: 204 }));
+    t = setup(m => (m === "GET" ? { json: { something_else: {} } } : { status: 204 }));
     assert.match(text(await t.call("delete_droplet", { id: 1 })), /Unexpected API response/);
     assert.equal(t.mutations().length, 0);
   });
