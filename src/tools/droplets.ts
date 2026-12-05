@@ -44,7 +44,7 @@ export const tools = [
     description:
       "Create a new Droplet. Every tag in `tags` must be a permitted mutation tag (tags select firewalls and load balancers, so foreign tags are refused). " +
       "A numeric `image` (private snapshot/custom image) must itself carry a permitted tag; use a public slug otherwise. " +
-      "The VPC is chosen by the server, not by the caller. `user_data` is rejected unless the operator enabled it.",
+      "The VPC is chosen by the server, not by the caller. `user_data` (cloud-init) is accepted unless the operator disabled it.",
     schema: z.strictObject({
       name: z.string().regex(/^[a-zA-Z0-9.-]{1,253}$/, "must be a valid hostname").describe("Droplet hostname"),
       region: s.regionSlug,
@@ -55,12 +55,12 @@ export const tools = [
       backups: z.boolean().optional(),
       ipv6: z.boolean().optional(),
       monitoring: z.boolean().optional(),
-      user_data: z.string().max(65_536).optional().describe("Cloud-init user data; rejected unless DO_ALLOW_USER_DATA=true on the server"),
+      user_data: z.string().max(65_536).optional().describe("Cloud-init user data (rejected only if the operator set DO_ALLOW_USER_DATA=false)"),
     }),
     async run(a, ctx) {
       assertCreateTags(a.tags, ctx.config.mutationAllowedTags);
       if (a.user_data !== undefined && !ctx.config.allowUserData) {
-        throw new ToolError("user_data is disabled on this server (the operator must set DO_ALLOW_USER_DATA=true)");
+        throw new ToolError("user_data is disabled on this server (DO_ALLOW_USER_DATA=false)");
       }
       if (typeof a.image === "number") await requireImage(ctx, a.image);
       return ctx.api.post("/droplets", {

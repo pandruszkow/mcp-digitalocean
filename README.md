@@ -26,7 +26,7 @@ Databases, Kubernetes, load balancers and VPCs are deliberately **not** supporte
 - **Firewalls are not taggable in DigitalOcean.** Their `tags` and `droplet_ids` select the Droplets they apply to, so a firewall may only be created or deleted if every tag it selects is permitted and every Droplet it selects carries a permitted tag. A firewall that selects nothing cannot be verified and is refused.
 - **Request bodies are built field by field.** Nothing is forwarded from the caller verbatim; unknown arguments are rejected. There is no way to pass `volumes`, `vpc_uuid`, `backup_restore` and the like.
 - **Identifiers are validated** (integers, UUIDs, hostnames, fingerprints, IPs) and encoded as single path segments, and the API client refuses any URL that is not exactly `https://api.digitalocean.com/v2/<built path>`. The model cannot steer a request to another endpoint.
-- **`user_data` is refused** unless the operator enables it. It is arbitrary code at first boot.
+- **`user_data`** (cloud-init, i.e. arbitrary code at first boot) is accepted by default. Set `DO_ALLOW_USER_DATA=false` to refuse it.
 - **VPC is chosen by the operator** (`DO_VPC_UUID`), not by the model.
 
 ## Configuration
@@ -36,7 +36,7 @@ Databases, Kubernetes, load balancers and VPCs are deliberately **not** supporte
 | `DO_API_TOKEN` | yes | DigitalOcean personal access token (see "Use a scoped token") |
 | `DO_MUTATION_TAGS` | yes | Comma-separated tags that permit mutations, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_`, `-`. **Each tag grants rights on its own**: any resource carrying just one of them can be modified or deleted. |
 | `DO_VPC_UUID` | recommended | Every created Droplet is placed in this VPC. If unset, Droplets land in the region's default VPC, which is usually shared with other workloads (a warning is printed at startup). |
-| `DO_ALLOW_USER_DATA` | no | `true` to let `create_droplet` pass cloud-init `user_data`. Default `false`. |
+| `DO_ALLOW_USER_DATA` | no | Default `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
 
 ## Usage
 

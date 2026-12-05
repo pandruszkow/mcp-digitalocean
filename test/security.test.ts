@@ -150,14 +150,15 @@ describe("H3: create gate", () => {
     const r = await t.call("create_droplet", { ...base, tags: TAGGED, vpc_uuid: UUID2 });
     assert.match(text(r), /Invalid arguments/);
   });
-  test("user_data is off by default and on only with DO_ALLOW_USER_DATA", async () => {
+  test("user_data is allowed by default and refused only with DO_ALLOW_USER_DATA=false", async () => {
     t = setup(droplets({}));
+    assert.equal((await t.call("create_droplet", { ...base, tags: TAGGED, user_data: "#!/bin/sh" })).isError, undefined);
+    assert.equal((t.mutations()[0]!.body as Record<string, unknown>).user_data, "#!/bin/sh");
+    t.restore();
+    t = setup(droplets({}), { DO_ALLOW_USER_DATA: "false" });
     const r = await t.call("create_droplet", { ...base, tags: TAGGED, user_data: "#!/bin/sh" });
     assert.match(text(r), /user_data is disabled/);
     assert.equal(t.mutations().length, 0);
-    t.restore();
-    t = setup(droplets({}), { DO_ALLOW_USER_DATA: "true" });
-    assert.equal((await t.call("create_droplet", { ...base, tags: TAGGED, user_data: "#!/bin/sh" })).isError, undefined);
   });
   test("a numeric image id must carry a permitted tag", async () => {
     const router: Router = (m, p) => {
@@ -316,6 +317,13 @@ describe("DoApi hardening and error handling", () => {
     t = setup(() => ({ status: 429, json: { id: "too_many_requests", message: "slow down" }, headers: { "retry-after": "7" } }));
     assert.equal(text(await t.call("get_account", {})), "DigitalOcean API error 429 (retry after 7s): too_many_requests: slow down");
   });
+  test("network failures name the error code but nothing else", async () => {
+    t = setup(() => ({}));
+    globalThis.fetch = (async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET", message: "Bearer tok leaked?" } }); }) as typeof fetch;
+    assert.equal(text(await t.call("get_account", {})), "DigitalOcean API request failed (network error: ECONNRESET)");
+    globalThis.fetch = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    assert.equal(text(await t.call("get_account", {})), "DigitalOcean API request failed (network error)");
+  });
   test("non-JSON success body gives a clean error", async () => {
     t = setup(() => ({ text: "apiVersion: v1" }));
     assert.match(text(await t.call("get_account", {})), /non-JSON/);
@@ -345,7 +353,7 @@ describe("config", () => {
   test("valid", () => {
     const c = loadConfig({ ...ok, DO_MUTATION_TAGS: " a , b ,a" });
     assert.deepEqual(c.mutationAllowedTags, ["a", "b"]);
-    assert.equal(c.allowUserData, false);
+    assert.equal(c.allowUserData, true);
     assert.equal(c.vpcUuid, undefined);
   });
   test("token is trimmed; whitespace/newlines inside are refused", () => {
@@ -359,6 +367,9 @@ describe("config", () => {
   test("DO_VPC_UUID / DO_ALLOW_USER_DATA parsing", () => {
     assert.throws(() => loadConfig({ ...ok, DO_VPC_UUID: "nope" }), /UUID/);
     assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: "TRUE" }).allowUserData, true);
+    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: " FALSE " }).allowUserData, false);
+    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: "0" }).allowUserData, false);
+    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: "" }).allowUserData, true);
     assert.throws(() => loadConfig({ ...ok, DO_ALLOW_USER_DATA: "yes" }), /true.*false/);
   });
 });

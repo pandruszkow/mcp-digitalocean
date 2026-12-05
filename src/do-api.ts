@@ -71,7 +71,8 @@ export class DoApi {
       if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
         throw new ToolError(`DigitalOcean API request timed out after ${TIMEOUT_MS / 1000}s`);
       }
-      throw new ToolError("DigitalOcean API request failed (network error)");
+      const code = (e as { cause?: { code?: unknown } }).cause?.code;
+      throw new ToolError(`DigitalOcean API request failed (network error${typeof code === "string" ? ": " + code : ""})`);
     }
 
     const text = await response.text();
