@@ -20,9 +20,10 @@ npm run build
 | Variable | Required | Description |
 |---|---|---|
 | `DO_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
-| `DO_MUTATION_TAGS` | yes | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
+| `DO_MUTATION_TAGS` | yes, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
 | `DO_VPC_UUID` | no, but set it | Every created Droplet goes into this VPC and the model can't pick another. If unset, Droplets land in the region's default VPC, which is usually shared with your other workloads. A warning is printed at startup. |
 | `DO_ALLOW_USER_DATA` | no | Defaults to `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
+| `DO_READ_ONLY` | no | Same as `--read-only`, see below. |
 
 ## Usage
 ```json
@@ -42,6 +43,17 @@ npm run build
 ```
 
 Or leave `DO_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
+
+## Read-only mode
+Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. `DO_MUTATION_TAGS` isn't needed in this mode.
+
+```json
+"args": ["/path/to/mcp-digitalocean/dist/index.js", "--read-only"]
+```
+
+`DO_READ_ONLY=true` does the same, and `--read-only` wins over `DO_READ_ONLY=false`. The env var is parsed the way GitHub's MCP server parses its read-only switch: empty, `false`, `0`, `no`, `off`, `n` and `f` mean off, anything else means on, so a typo fails towards read-only. Unknown arguments are an error, so `--readonly` isn't silently ignored.
+
+GitHub's remote server does this with an `X-MCP-Readonly` request header. A header needs an HTTP transport and this server only speaks stdio, so the argument and the env var are the local equivalent (GitHub's own local server uses `--read-only` and `GITHUB_READ_ONLY`). Every tool also carries the MCP `readOnlyHint` annotation for clients that use it. That is only a hint. The enforcement is the filtering above.
 
 ## What it can do
 | Resource | Reads | Writes |
@@ -87,7 +99,7 @@ Don't grant database, Kubernetes, load balancer, VPC or app scopes. Nothing here
 
 ## Tests
 ```sh
-npm test          # 58 offline tests against a mocked API
+npm test          # 84 offline tests: a mocked API, plus the real CLI run over stdio
 npm run check     # typecheck src and tests
 ```
 
@@ -95,14 +107,14 @@ npm run check     # typecheck src and tests
 `test/live/` runs the real server over stdio against a real account. Use a throwaway account or project.
 
 ```sh
-# reads and refusals only, creates nothing
+# read/write, like the server's default: creates droplets, volumes and snapshots, which cost money
 DO_API_TOKEN=... npm run test:live
 
-# also creates droplets, volumes and snapshots (they cost money)
-DO_API_TOKEN=... LIVE_CONFIRM=create-billable-resources npm run test:live
+# starts the server with --read-only: reads, plus a check that no write tool is exposed. Creates nothing.
+DO_API_TOKEN=... npm run test:live -- --read-only
 ```
 
-Everything it creates is named `mcpdo-*` or tagged `mcpdo-*`, and is written to `.live-ledger.json` as it appears. It never mutates a resource it didn't create: the gate tests use "victim" resources it makes itself, tagged with a tag the server isn't configured for. Anything it can't exercise (missing scope, rate limit, read-only mode) is reported as SKIP with a reason instead of passing quietly.
+Everything it creates is named `mcpdo-*` or tagged `mcpdo-*`, and is written to `.live-ledger.json` as it appears. It never mutates a resource it didn't create: the gate tests use "victim" resources it makes itself, tagged with a tag the server isn't configured for. Anything it can't exercise (missing scope, rate limit, `--read-only`) is reported as SKIP with a reason instead of passing quietly.
 
 ```sh
 npm run live:manifest   # list what the ledger says is left, with delete commands
@@ -126,7 +138,8 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 - [ ] The scope list above. A key with `droplet:create`, `droplet:read`, the block storage scopes, `snapshot:read`, `image:read`, `tag:create`, `project:*`, `domain:read` and `ssh_key:read` worked for what I exercised. I don't know that each of those is strictly needed.
 - [ ] Anything other than Linux, Node 22 and the MCP SDK's own client. Not tried in Claude Desktop, Claude Code, Cursor, Windows or macOS. Node 20 is claimed in `package.json` and untested.
 - [ ] Real failures. Timeouts, oversized responses, redirects, 5xx and 429 from the server's own calls are only covered by mocks.
-- [ ] The full mode of `npm run test:live`. I rewrote it in TypeScript after the runs above and have only run its read-only mode since.
+- [ ] The default (read/write) mode of `npm run test:live`. I rewrote the harness in TypeScript after the live runs above, and against a real account I have only run its `--read-only` mode.
+- [ ] How real MCP clients treat `--read-only` and the `readOnlyHint` annotations. I only used the SDK's own client.
 
 ## Future improvements
 - [ ] Close the gaps above with a fully scoped throwaway token

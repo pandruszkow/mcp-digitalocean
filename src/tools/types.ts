@@ -7,6 +7,8 @@ import { ToolError } from "../errors.js";
 export interface ToolContext {
   api: DoApi;
   config: Config;
+  /** Read-only mode: write tools are neither listed nor callable. */
+  readOnly: boolean;
 }
 
 export interface ToolResult {
@@ -17,6 +19,8 @@ export interface ToolResult {
 export interface ToolDef {
   name: string;
   description: string;
+  /** MCP `readOnlyHint`. Defaults to false: a tool nobody annotated is treated as a write tool and hidden in read-only mode. */
+  readOnly: boolean;
   inputSchema: Tool["inputSchema"];
   call(rawArgs: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
@@ -36,6 +40,7 @@ function describeIssues(error: z.ZodError): string {
 export function defineTool<S extends z.ZodObject>(spec: {
   name: string;
   description: string;
+  readOnly?: boolean;
   schema: S;
   run: (args: z.output<S>, ctx: ToolContext) => Promise<unknown>;
 }): ToolDef {
@@ -43,8 +48,11 @@ export function defineTool<S extends z.ZodObject>(spec: {
   return {
     name: spec.name,
     description: spec.description,
+    readOnly: spec.readOnly ?? false,
     inputSchema: inputSchema as Tool["inputSchema"],
     async call(rawArgs, ctx) {
+      // The one choke point: whatever route a call takes, a write tool never runs in read-only mode.
+      if (ctx.readOnly && !(spec.readOnly ?? false)) return err(`Unknown tool: ${spec.name} (not available in read-only mode)`);
       const parsed = spec.schema.safeParse(rawArgs ?? {});
       if (!parsed.success) return err(`Invalid arguments: ${describeIssues(parsed.error)}`);
       try {

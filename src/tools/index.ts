@@ -19,7 +19,11 @@ for (const d of defs) {
   byName.set(d.name, d);
 }
 
-export const allTools: Tool[] = defs.map(d => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }));
+const toTool = (d: ToolDef): Tool => ({ name: d.name, description: d.description, inputSchema: d.inputSchema, annotations: { readOnlyHint: d.readOnly } });
+
+/** In read-only mode the write tools are not listed at all. */
+export const toolsFor = (readOnly: boolean): Tool[] => defs.filter(d => !readOnly || d.readOnly).map(toTool);
+export const allTools: Tool[] = toolsFor(false);
 
 export async function dispatch(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
   const def = byName.get(name);

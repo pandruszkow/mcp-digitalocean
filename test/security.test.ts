@@ -2,7 +2,7 @@ import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { setup, text, allTools, TAGGED, PROD, type Router } from "./helpers.js";
 import { path, DoApi } from "../src/do-api.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, parseToken } from "../src/config.js";
 
 const UUID = "11111111-2222-3333-4444-555555555555";
 const UUID2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -349,7 +349,7 @@ describe("DoApi hardening and error handling", () => {
 });
 
 describe("config", () => {
-  const ok = { DO_API_TOKEN: "tok", DO_MUTATION_TAGS: "a,b" };
+  const ok = { DO_MUTATION_TAGS: "a,b" };
   test("valid", () => {
     const c = loadConfig({ ...ok, DO_MUTATION_TAGS: " a , b ,a" });
     assert.deepEqual(c.mutationAllowedTags, ["a", "b"]);
@@ -357,9 +357,10 @@ describe("config", () => {
     assert.equal(c.vpcUuid, undefined);
   });
   test("token is trimmed; whitespace/newlines inside are refused", () => {
-    assert.equal(loadConfig({ ...ok, DO_API_TOKEN: " tok\n" }).token, "tok");
-    assert.throws(() => loadConfig({ ...ok, DO_API_TOKEN: "to k" }), /whitespace/);
-    assert.throws(() => loadConfig({ ...ok, DO_API_TOKEN: "" }), /required/);
+    assert.equal(parseToken(" tok\n"), "tok");
+    assert.throws(() => parseToken("to k"), /whitespace/);
+    assert.throws(() => parseToken(""), /required/);
+    assert.throws(() => parseToken(undefined), /required/);
   });
   test("tags are validated", () => {
     for (const bad of ["*", "a b", ",,,", "", "x/y", "é"]) assert.throws(() => loadConfig({ ...ok, DO_MUTATION_TAGS: bad }), /DO_MUTATION_TAGS/, bad);

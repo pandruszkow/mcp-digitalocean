@@ -25,6 +25,7 @@ function volumeAction(name: string, description: string, type: "attach" | "detac
 export const tools = [
   defineTool({
     name: "list_volumes",
+    readOnly: true,
     description: "List block storage volumes",
     schema: z.strictObject({
       region: s.regionSlug.optional().describe("Filter by region slug"),
@@ -42,6 +43,7 @@ export const tools = [
 
   defineTool({
     name: "get_volume",
+    readOnly: true,
     description: "Get details for a specific block storage volume",
     schema: byId,
     run: ({ id }, ctx) => ctx.api.get(path`/volumes/${id}`),

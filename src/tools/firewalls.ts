@@ -44,6 +44,7 @@ async function assertSelectionPermitted(ctx: ToolContext, tags: readonly string[
 export const tools = [
   defineTool({
     name: "list_firewalls",
+    readOnly: true,
     description: "List all firewalls",
     schema: z.strictObject({ ...s.paging }),
     run: (a, ctx) => ctx.api.get("/firewalls", { page: a.page, per_page: a.per_page }),
@@ -51,6 +52,7 @@ export const tools = [
 
   defineTool({
     name: "get_firewall",
+    readOnly: true,
     description: "Get details for a specific firewall",
     schema: z.strictObject({ id: s.uuid("Firewall ID (UUID)") }),
     run: ({ id }, ctx) => ctx.api.get(path`/firewalls/${id}`),

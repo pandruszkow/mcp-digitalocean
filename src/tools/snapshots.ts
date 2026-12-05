@@ -14,6 +14,7 @@ const byId = z.strictObject({ id: snapshotId });
 export const tools = [
   defineTool({
     name: "list_snapshots",
+    readOnly: true,
     description: "List snapshots. Optionally filter by resource type.",
     schema: z.strictObject({ resource_type: z.enum(["droplet", "volume"]).optional().describe("Filter by snapshot source type"), ...s.paging }),
     run: (a, ctx) =>
@@ -22,6 +23,7 @@ export const tools = [
 
   defineTool({
     name: "get_snapshot",
+    readOnly: true,
     description: "Get details for a specific snapshot",
     schema: byId,
     run: ({ id }, ctx) => ctx.api.get(path`/snapshots/${id}`),

@@ -94,10 +94,10 @@ export interface CallResult {
   text: string;
   json: Json;
 }
-export async function startServer(env: Record<string, string>) {
+export async function startServer(env: Record<string, string>, args: string[] = []) {
   const transport = new StdioClientTransport({
     command: "node",
-    args: ["--import", "tsx", "src/index.ts"],
+    args: ["--import", "tsx", "src/index.ts", ...args],
     env: { ...(process.env as Record<string, string>), DO_API_TOKEN: token(), ...env }, // keep proxy/CA variables
     stderr: "pipe",
   });

@@ -26,6 +26,7 @@ function action(name: string, verb: string, type: string) {
 export const tools = [
   defineTool({
     name: "list_droplets",
+    readOnly: true,
     description: "List Droplets in the account",
     schema: z.strictObject({ tag_name: s.tagName.optional().describe("Filter by tag"), ...s.paging }),
     run: (a, ctx) =>
@@ -34,6 +35,7 @@ export const tools = [
 
   defineTool({
     name: "get_droplet",
+    readOnly: true,
     description: "Get details for a specific Droplet by ID",
     schema: byId,
     run: ({ id }, ctx) => ctx.api.get(path`/droplets/${id}`),

@@ -1,7 +1,7 @@
 // Live tests against a real DigitalOcean account. See "Live tests" in the README.
 //
-//   DO_API_TOKEN=... npm run test:live                                  read-only: reads + refusals, creates nothing
-//   DO_API_TOKEN=... LIVE_CONFIRM=create-billable-resources npm run test:live    full: also creates droplets, volumes, ...
+//   DO_API_TOKEN=... npm run test:live                  read/write (the server's default): creates droplets, volumes, snapshots. THEY COST MONEY.
+//   DO_API_TOKEN=... npm run test:live -- --read-only   starts the server with --read-only: reads, and checks that no write tool is exposed
 //
 // Everything it creates is named mcpdo-* or tagged mcpdo-*, and is recorded in the ledger as it appears. It never
 // mutates pre-existing resources: the gate tests use "victims" it creates itself. Use a throwaway account or project.
@@ -12,7 +12,8 @@ const SIZE = process.env.LIVE_SIZE ?? "s-1vcpu-512mb-10gb";
 const IMAGE = process.env.LIVE_IMAGE ?? "ubuntu-24-04-x64";
 const PERMITTED = "mcpdo-livetest"; // the tag the server under test is allowed to mutate
 const FOREIGN = "mcpdo-prod"; //      stands in for "production": a tag the server is NOT configured with
-const FULL = process.env.LIVE_CONFIRM === "create-billable-resources";
+const READONLY = process.argv.includes("--read-only");
+const WRITE_TOOLS = ["create_droplet", "delete_droplet", "reboot_droplet", "power_on_droplet", "power_off_droplet", "shutdown_droplet", "create_volume", "delete_volume", "attach_volume", "detach_volume", "delete_snapshot", "create_firewall", "delete_firewall"];
 const DENIED = /\b403\b|not authorized|Forbidden/i;
 const passedGate = (r: CallResult) => !/Mutation rejected|Invalid arguments|Internal error/.test(r.text);
 
@@ -21,10 +22,10 @@ if (acct.status !== 200) {
   console.error(`Cannot read /account (HTTP ${acct.status}); is DO_API_TOKEN valid?`);
   process.exit(2);
 }
-console.log(FULL ? "Mode: FULL (creates billable resources)\n" : "Mode: read-only (set LIVE_CONFIRM=create-billable-resources for the full run)\n");
+console.log(READONLY ? "Mode: --read-only (creates nothing)\n" : "Mode: read/write (creates billable resources; pass --read-only to avoid that)\n");
 
 const vpcId: string | undefined = (await raw("GET", "/vpcs")).json?.vpcs?.find((v: { default: boolean; region: string }) => v.default && v.region === REGION)?.id;
-const srv = await startServer({ DO_MUTATION_TAGS: PERMITTED, ...(vpcId ? { DO_VPC_UUID: vpcId } : {}) });
+const srv = await startServer({ DO_MUTATION_TAGS: PERMITTED, ...(vpcId ? { DO_VPC_UUID: vpcId } : {}) }, READONLY ? ["--read-only"] : []);
 const { call } = srv;
 let x: CallResult;
 
@@ -64,25 +65,27 @@ try {
     check(`validation: ${tool} ${JSON.stringify(args)} rejected`, x.isError && /Invalid arguments/.test(x.text));
   }
 
-  // ---------------------------------------------------------------- refusals that need no victim
-  const dropletsBefore: Array<{ id: number }> = (await raw("GET", "/droplets?per_page=200")).json.droplets;
-  const base = { name: "mcpdo-should-not-exist", region: REGION, size: SIZE, image: IMAGE };
-  check("gate: foreign tag refused", (x = await call("create_droplet", { ...base, tags: [FOREIGN] })).isError && /not permitted/.test(x.text), x.text);
-  check("gate: permitted + foreign tag refused", (x = await call("create_droplet", { ...base, tags: [PERMITTED, FOREIGN] })).isError && x.text.includes(FOREIGN), x.text);
-  check("gate: caller-supplied vpc_uuid rejected", (x = await call("create_droplet", { ...base, tags: [PERMITTED], vpc_uuid: vpcId ?? "00000000-0000-0000-0000-000000000000" })).isError && /Unrecognized key/.test(x.text));
-  check("gate: caller-supplied volumes rejected", (x = await call("create_droplet", { ...base, tags: [PERMITTED], volumes: ["x"] })).isError && /Unrecognized key/.test(x.text));
-  const publicImage: number | undefined = (await raw("GET", "/images?type=distribution&per_page=1")).json?.images?.[0]?.id;
-  if (publicImage) check("gate: numeric image without a permitted tag refused", (x = await call("create_droplet", { ...base, image: publicImage, tags: [PERMITTED] })).isError && /has no permitted tags/.test(x.text), x.text);
-  check("gate: volume with a foreign tag refused", (await call("create_volume", { name: "mcpdo-should-not-exist", region: REGION, size_gigabytes: 1, tags: [PERMITTED, FOREIGN] })).isError);
-  const rule = { protocol: "tcp", ports: "22", sources: { addresses: ["203.0.113.0/24"] } };
-  check("gate: firewall selecting a foreign tag refused", (x = await call("create_firewall", { name: "mcpdo-fw", inbound_rules: [rule], tags: [FOREIGN] })).isError && /not permitted/.test(x.text), x.text);
-  check("gate: firewall selecting nothing refused", (x = await call("create_firewall", { name: "mcpdo-fw", inbound_rules: [rule] })).isError && /selects no Droplets/.test(x.text), x.text);
-  const dropletsAfter: Array<{ id: number; name: string }> = (await raw("GET", "/droplets?per_page=200")).json.droplets;
-  check("gate: refusals created nothing", dropletsAfter.length === dropletsBefore.length && !dropletsAfter.some(d => d.name === base.name), `${dropletsAfter.length} vs ${dropletsBefore.length}`);
-
-  if (!FULL) {
-    for (const what of ["create_droplet with user_data (accepted by the API)", "create_droplet lifecycle: reboot / power_on / power_off / shutdown", "create_volume, attach_volume, detach_volume", "create_volume from a snapshot", "delete_droplet / delete_volume / delete_snapshot", "gate refusals against real victim resources", "create_firewall / delete_firewall with permitted selectors"]) skip(what, "read-only mode");
+  if (READONLY) {
+    check("--read-only: only read tools are listed", names.length === 20 && names.every(n => /^(list|get)_/.test(n)), `${names.length} tools`);
+    for (const tool of WRITE_TOOLS) check(`--read-only: ${tool} is refused`, (x = await call(tool, {})).isError && /not available in read-only mode/.test(x.text), x.text);
+    for (const what of ["tagged creates, lifecycle, volumes, snapshots, firewalls, deletes", "gate refusals (they need the write tools)"]) skip(what, "--read-only");
   } else {
+    // ---------------------------------------------------------------- refusals that need no victim
+    const dropletsBefore: Array<{ id: number }> = (await raw("GET", "/droplets?per_page=200")).json.droplets;
+    const base = { name: "mcpdo-should-not-exist", region: REGION, size: SIZE, image: IMAGE };
+    check("gate: foreign tag refused", (x = await call("create_droplet", { ...base, tags: [FOREIGN] })).isError && /not permitted/.test(x.text), x.text);
+    check("gate: permitted + foreign tag refused", (x = await call("create_droplet", { ...base, tags: [PERMITTED, FOREIGN] })).isError && x.text.includes(FOREIGN), x.text);
+    check("gate: caller-supplied vpc_uuid rejected", (x = await call("create_droplet", { ...base, tags: [PERMITTED], vpc_uuid: vpcId ?? "00000000-0000-0000-0000-000000000000" })).isError && /Unrecognized key/.test(x.text));
+    check("gate: caller-supplied volumes rejected", (x = await call("create_droplet", { ...base, tags: [PERMITTED], volumes: ["x"] })).isError && /Unrecognized key/.test(x.text));
+    const publicImage: number | undefined = (await raw("GET", "/images?type=distribution&per_page=1")).json?.images?.[0]?.id;
+    if (publicImage) check("gate: numeric image without a permitted tag refused", (x = await call("create_droplet", { ...base, image: publicImage, tags: [PERMITTED] })).isError && /has no permitted tags/.test(x.text), x.text);
+    check("gate: volume with a foreign tag refused", (await call("create_volume", { name: "mcpdo-should-not-exist", region: REGION, size_gigabytes: 1, tags: [PERMITTED, FOREIGN] })).isError);
+    const rule = { protocol: "tcp", ports: "22", sources: { addresses: ["203.0.113.0/24"] } };
+    check("gate: firewall selecting a foreign tag refused", (x = await call("create_firewall", { name: "mcpdo-fw", inbound_rules: [rule], tags: [FOREIGN] })).isError && /not permitted/.test(x.text), x.text);
+    check("gate: firewall selecting nothing refused", (x = await call("create_firewall", { name: "mcpdo-fw", inbound_rules: [rule] })).isError && /selects no Droplets/.test(x.text), x.text);
+    const dropletsAfter: Array<{ id: number; name: string }> = (await raw("GET", "/droplets?per_page=200")).json.droplets;
+    check("gate: refusals created nothing", dropletsAfter.length === dropletsBefore.length && !dropletsAfter.some(d => d.name === base.name), `${dropletsAfter.length} vs ${dropletsBefore.length}`);
+
     await full();
   }
   console.log("\nserver stderr:", srv.stderr.join("").trim().slice(0, 300) || "(empty)");
