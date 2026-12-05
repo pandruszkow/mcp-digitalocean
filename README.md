@@ -1,45 +1,30 @@
 # mcp-digitalocean
+MCP server for DigitalOcean where the model can only change things that carry a tag you choose. Everything is readable.
 
-MCP server for DigitalOcean with tag-gated mutations. Everything it exposes is readable; changes are only permitted on resources that carry a configured tag, and a new resource can only be created with configured tags.
+## Motivation
+A full-access DigitalOcean token is too much to hand to an LLM. This server puts a tag in front of every write: the model can create resources only with your tags, and can change or delete only resources that already carry one. Reads are unrestricted.
 
-Databases, Kubernetes, load balancers and VPCs are deliberately **not** supported: their API objects hold credentials or are not taggable, so they cannot be gated reliably.
+Databases, Kubernetes, load balancers and VPCs are not supported. Their API objects either hold credentials or can't be tagged, and I couldn't gate them reliably. Earlier versions had them; the git history shows why they went.
 
-## Access model
+## Installation
+Needs Node 20 or newer (I only tested 22).
 
-| Resource | Reads | Mutations |
-|---|---|---|
-| Droplets | yes | create, delete, reboot, power on/off, shutdown (tag-gated) |
-| Volumes | yes | create, delete, attach, detach (tag-gated) |
-| Snapshots | yes | delete (tag-gated) |
-| Firewalls | yes | create, delete (gated on the Droplets they apply to, see below) |
-| Domains + DNS records | yes | none (no tag support in DO) |
-| SSH keys | yes | none |
-| Reserved IPs | yes | none |
-| Projects + resources | yes | none |
-| Account info | yes | n/a |
-
-### Rules enforced
-
-- **Create:** *every* tag on the new resource must be in `DO_MUTATION_TAGS`. One permitted tag next to a foreign one is refused, because in DigitalOcean tags are selectors (firewalls, load balancers and database trusted sources match on them).
-- **Existing resource:** it is fetched first and must carry at least one permitted tag, otherwise the call is refused before anything is changed. Unexpected API responses fail closed.
-- **References count too.** A numeric `image` on `create_droplet`, a `snapshot_id` on `create_volume`, and the Droplet in `attach_volume`/`detach_volume` must themselves carry a permitted tag.
-- **Firewalls are not taggable in DigitalOcean.** Their `tags` and `droplet_ids` select the Droplets they apply to, so a firewall may only be created or deleted if every tag it selects is permitted and every Droplet it selects carries a permitted tag. A firewall that selects nothing cannot be verified and is refused.
-- **Request bodies are built field by field.** Nothing is forwarded from the caller verbatim; unknown arguments are rejected. There is no way to pass `volumes`, `vpc_uuid`, `backup_restore` and the like.
-- **Identifiers are validated** (integers, UUIDs, hostnames, fingerprints, IPs) and encoded as single path segments, and the API client refuses any URL that is not exactly `https://api.digitalocean.com/v2/<built path>`. The model cannot steer a request to another endpoint.
-- **`user_data`** (cloud-init, i.e. arbitrary code at first boot) is accepted by default. Set `DO_ALLOW_USER_DATA=false` to refuse it.
-- **VPC is chosen by the operator** (`DO_VPC_UUID`), not by the model.
+```sh
+git clone https://github.com/pandruszkow/mcp-digitalocean.git
+cd mcp-digitalocean
+npm install
+npm run build
+```
 
 ## Configuration
-
 | Variable | Required | Description |
 |---|---|---|
-| `DO_API_TOKEN` | yes | DigitalOcean personal access token (see "Use a scoped token") |
-| `DO_MUTATION_TAGS` | yes | Comma-separated tags that permit mutations, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_`, `-`. **Each tag grants rights on its own**: any resource carrying just one of them can be modified or deleted. |
-| `DO_VPC_UUID` | recommended | Every created Droplet is placed in this VPC. If unset, Droplets land in the region's default VPC, which is usually shared with other workloads (a warning is printed at startup). |
-| `DO_ALLOW_USER_DATA` | no | Default `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
+| `DO_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
+| `DO_MUTATION_TAGS` | yes | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
+| `DO_VPC_UUID` | no, but set it | Every created Droplet goes into this VPC and the model can't pick another. If unset, Droplets land in the region's default VPC, which is usually shared with your other workloads. A warning is printed at startup. |
+| `DO_ALLOW_USER_DATA` | no | Defaults to `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
 
 ## Usage
-
 ```json
 {
   "mcpServers": {
@@ -56,38 +41,99 @@ Databases, Kubernetes, load balancers and VPCs are deliberately **not** supporte
 }
 ```
 
-Or keep the token out of the config file and set `DO_API_TOKEN` in your shell environment before starting the MCP client.
+Or leave `DO_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
-## What this does not protect you from
+## What it can do
+| Resource | Reads | Writes |
+|---|---|---|
+| Droplets | yes | create, delete, reboot, power on/off, shutdown |
+| Volumes | yes | create, delete, attach, detach |
+| Snapshots | yes | delete |
+| Firewalls | yes | create, delete |
+| Domains and DNS records | yes | none |
+| SSH keys | yes | none |
+| Reserved IPs | yes | none |
+| Projects and their resources | yes | none |
+| Account | yes | none |
 
-Read this before trusting the gate with anything you care about.
+Domains, SSH keys, reserved IPs and projects can't be tagged in DigitalOcean, so there is nothing to gate on and no write tools for them.
 
-- **A tagged Droplet is a foothold.** It has internet egress and network access to whatever its VPC can reach. Without `DO_VPC_UUID` that may include production. Use a dedicated VPC and keep real workloads firewalled from it.
-- **Tags are only as trustworthy as your account.** Anyone or anything with DigitalOcean access can tag a production resource `ai-managed`, and it becomes deletable here. Treat the permitted tags as privileged.
-- **Prompt injection.** Droplet names, volume descriptions, DNS TXT records and so on flow into the model's context and can carry instructions. The gate limits what injected instructions can do; it does not stop them being read.
-- **Reads are not redacted.** Responses are returned as DigitalOcean sends them. The supported resources do not carry credentials, but the account email and SSH public keys are visible to the model.
-- **Defence in depth belongs in the token.** The gate is application-level. If the process is compromised, the token's scopes are the only limit.
+## How the gate works
+**Creating.** Every tag you pass must be in `DO_MUTATION_TAGS`. One permitted tag next to a foreign one is refused: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups.
 
-### Use a scoped token
+**Changing or deleting.** The resource is fetched first and must carry at least one permitted tag. If the response looks wrong the call fails rather than proceeding.
 
-Create a custom-scope token and grant only what you use. Scope names below come from DigitalOcean's OpenAPI spec; verify them against the token UI. DigitalOcean scopes cannot be restricted per tag.
+**Things a request points at count too.** A numeric `image` on `create_droplet`, a `snapshot_id` on `create_volume`, and the Droplet in `attach_volume`/`detach_volume` must each carry a permitted tag. For attach and detach both sides are checked before anything is sent.
 
-- Read: `account:read`, `droplet:read`, `block_storage:read`, `snapshot:read`, `block_storage_snapshot:read`, `image:read`, `firewall:read`, `domain:read`, `ssh_key:read`, `reserved_ip:read`, `project:read`, `tag:read`
-- Write (grant only what you need): `droplet:create`, `droplet:delete`, `droplet:update` (power actions), `block_storage:create`, `block_storage:delete`, `block_storage_action:create` (attach/detach), `snapshot:delete`, `image:delete`, `firewall:create`, `firewall:delete`, `tag:create` (applying tags on create)
+**Firewalls are not taggable.** A firewall's `tags` and `droplet_ids` choose the Droplets it applies to. So a firewall can only be created or deleted if every tag it selects is permitted and every Droplet it selects carries a permitted tag. One that selects nothing can't be verified and is refused.
 
-Do **not** grant database, Kubernetes, load balancer, VPC or app scopes; no tool needs them, and leaving them out means a bug cannot reach them.
+**Bodies are built field by field.** Nothing from the model is forwarded as-is, and unknown arguments are rejected, so `volumes`, `vpc_uuid` and friends can't be smuggled into a create. Identifiers are validated (integers, UUIDs, hostnames, fingerprints, IPs) and encoded as a single path segment, and the API client refuses any URL that isn't exactly `https://api.digitalocean.com/v2` plus the path it built.
 
-## Build and test
+## Security
+This is an application-level gate, not a sandbox. If this process or its token is compromised, the token's scopes are all that limits the damage.
 
+* A tagged Droplet is a foothold. It has internet access and can reach whatever its VPC reaches, and `user_data` is allowed by default, so the model can run code on it. Use a dedicated VPC and keep real workloads firewalled from it.
+* The permitted tags are only as trustworthy as your account. Anyone or anything with DigitalOcean access can tag a production resource `ai-managed`, and it becomes deletable here.
+* Droplet names, volume descriptions, DNS TXT records and so on end up in the model's context and can carry prompt injection. The gate limits what injected instructions can do. It doesn't stop them being read.
+* Reads are not redacted. The account email and SSH public keys are visible to the model.
+
+### Token scopes
+Create a custom-scope token and grant only what you use. DigitalOcean scopes can't be limited per tag. The names below come from DigitalOcean's OpenAPI spec, not from removing scopes one at a time, so treat them as a starting point.
+
+* Read: `account:read`, `droplet:read`, `block_storage:read`, `snapshot:read`, `block_storage_snapshot:read`, `image:read`, `firewall:read`, `domain:read`, `ssh_key:read`, `reserved_ip:read`, `project:read`, `tag:read`
+* Write, only what you need: `droplet:create`, `droplet:delete`, `droplet:update` (power actions), `block_storage:create`, `block_storage:delete`, `block_storage_action:create` (attach/detach), `snapshot:delete`, `image:delete`, `firewall:create`, `firewall:delete`, `tag:create` (applying tags on create)
+
+Don't grant database, Kubernetes, load balancer, VPC or app scopes. Nothing here needs them.
+
+## Tests
+```sh
+npm test          # 58 offline tests against a mocked API
+npm run check     # typecheck src and tests
 ```
-npm install
-npm run build   # compile to dist/
-npm test        # security regression tests (mocked DigitalOcean API, no network)
-npm run check   # typecheck src and tests
+
+### Live tests
+`test/live/` runs the real server over stdio against a real account. Use a throwaway account or project.
+
+```sh
+# reads and refusals only, creates nothing
+DO_API_TOKEN=... npm run test:live
+
+# also creates droplets, volumes and snapshots (they cost money)
+DO_API_TOKEN=... LIVE_CONFIRM=create-billable-resources npm run test:live
 ```
 
-## Development
+Everything it creates is named `mcpdo-*` or tagged `mcpdo-*`, and is written to `.live-ledger.json` as it appears. It never mutates a resource it didn't create: the gate tests use "victim" resources it makes itself, tagged with a tag the server isn't configured for. Anything it can't exercise (missing scope, rate limit, read-only mode) is reported as SKIP with a reason instead of passing quietly.
 
+```sh
+npm run live:manifest   # list what the ledger says is left, with delete commands
+npm run live:cleanup    # delete it (needs delete scopes)
 ```
-DO_API_TOKEN=... DO_MUTATION_TAGS=ai-managed npm run dev
-```
+
+`LIVE_REGION`, `LIVE_SIZE`, `LIVE_IMAGE` and `LIVE_LEDGER` override the defaults.
+
+## Not verified
+I tested this live with a limited-scope key on Linux. Reads, tagged creates, volume attach/detach and the refusals worked. This is what I couldn't check:
+
+- [ ] **Firewall create and delete actually succeeding.** The key had no firewall scope. That includes whether DigitalOcean accepts the rule shape I send, and the assumption the gate rests on: that a firewall's `tags` and `droplet_ids` select the Droplets it applies to. I'm about 90% sure from the API docs and the control panel. If that's wrong, the firewall gate is wrong.
+- [ ] `list_firewalls`, `get_firewall`, `list_reserved_ips`, `get_reserved_ip` returning data. I only saw the 403 passed through.
+- [ ] `reboot_droplet`, `power_on_droplet`, `power_off_droplet` completing. The key lacked `droplet:update`, so DigitalOcean answered 403 after the gate had allowed the call. `shutdown_droplet` was never called.
+- [ ] Any real delete (`delete_droplet`, `delete_volume`, `delete_snapshot`, `delete_firewall`). Same story: gate passed, 403 from DigitalOcean.
+- [ ] Refusals against real snapshots carrying a foreign tag (create a volume from one, delete one). DigitalOcean rate-limited snapshot creation. The unit tests cover it.
+- [ ] A numeric `image` that does carry a permitted tag. I only ran the refusal, with a public image.
+- [ ] `user_data` running on the Droplet. The API accepted it. I didn't log in to see whether cloud-init ran it.
+- [ ] Pinning a dedicated VPC. The key couldn't create one, so I pinned the region's default VPC. That shows the pin is sent and honoured, not that it moves a Droplet anywhere.
+- [ ] Optional arguments: `ssh_keys`, `backups`, `ipv6`, `monitoring: true`, `filesystem_type: xfs`, the `region`/`name` filters on `list_volumes`, `tag_name` on `list_droplets`, `get_project` with a UUID (only `default` was tried), and the results of pagination past page 1.
+- [ ] The scope list above. A key with `droplet:create`, `droplet:read`, the block storage scopes, `snapshot:read`, `image:read`, `tag:create`, `project:*`, `domain:read` and `ssh_key:read` worked for what I exercised. I don't know that each of those is strictly needed.
+- [ ] Anything other than Linux, Node 22 and the MCP SDK's own client. Not tried in Claude Desktop, Claude Code, Cursor, Windows or macOS. Node 20 is claimed in `package.json` and untested.
+- [ ] Real failures. Timeouts, oversized responses, redirects, 5xx and 429 from the server's own calls are only covered by mocks.
+- [ ] The full mode of `npm run test:live`. I rewrote it in TypeScript after the runs above and have only run its read-only mode since.
+
+## Future improvements
+- [ ] Close the gaps above with a fully scoped throwaway token
+- [ ] Make `DO_VPC_UUID` required instead of recommended
+- [ ] `project_id` on create, so test resources land in a project rather than the default one
+- [ ] A tool to snapshot a permitted volume or Droplet
+- [ ] CI for `npm test` and `npm run check`
+
+## Licence
+CC0 1.0, see `LICENSE`.

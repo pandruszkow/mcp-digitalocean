@@ -12,7 +12,10 @@
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
     "test": "node --import tsx --test test/*.test.ts",
-    "check": "tsc -p tsconfig.test.json"
+    "check": "tsc -p tsconfig.test.json",
+    "test:live": "tsx test/live/run.ts",
+    "live:manifest": "tsx test/live/manifest.ts",
+    "live:cleanup": "tsx test/live/cleanup.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",

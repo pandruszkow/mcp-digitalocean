@@ -1,2 +1,4 @@
 node_modules/
 dist/
+.live-ledger.json
+live-manifest.md
