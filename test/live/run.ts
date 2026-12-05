@@ -1,7 +1,7 @@
 // Live tests against a real DigitalOcean account. See "Live tests" in the README.
 //
-//   DO_API_TOKEN=... npm run test:live                  read/write (the server's default): creates droplets, volumes, snapshots. THEY COST MONEY.
-//   DO_API_TOKEN=... npm run test:live -- --read-only   starts the server with --read-only: reads, and checks that no write tool is exposed
+//   DO_MCP_API_TOKEN=... npm run test:live                  read/write (the server's default): creates droplets, volumes, snapshots. THEY COST MONEY.
+//   DO_MCP_API_TOKEN=... npm run test:live -- --read-only   starts the server with --read-only: reads, and checks that no write tool is exposed
 //
 // Everything it creates is named mcpdo-* or tagged mcpdo-*, and is recorded in the ledger as it appears. It never
 // mutates pre-existing resources: the gate tests use "victims" it creates itself. Use a throwaway account or project.
@@ -19,13 +19,13 @@ const passedGate = (r: CallResult) => !/Mutation rejected|Invalid arguments|Inte
 
 const acct = await raw("GET", "/account");
 if (acct.status !== 200) {
-  console.error(`Cannot read /account (HTTP ${acct.status}); is DO_API_TOKEN valid?`);
+  console.error(`Cannot read /account (HTTP ${acct.status}); is DO_MCP_API_TOKEN valid?`);
   process.exit(2);
 }
 console.log(READONLY ? "Mode: --read-only (creates nothing)\n" : "Mode: read/write (creates billable resources; pass --read-only to avoid that)\n");
 
 const vpcId: string | undefined = (await raw("GET", "/vpcs")).json?.vpcs?.find((v: { default: boolean; region: string }) => v.default && v.region === REGION)?.id;
-const srv = await startServer({ DO_MUTATION_TAGS: PERMITTED, ...(vpcId ? { DO_VPC_UUID: vpcId } : {}) }, READONLY ? ["--read-only"] : []);
+const srv = await startServer({ DO_MCP_MUTATION_TAGS: PERMITTED, ...(vpcId ? { DO_MCP_VPC_UUID: vpcId } : {}) }, READONLY ? ["--read-only"] : []);
 const { call } = srv;
 let x: CallResult;
 

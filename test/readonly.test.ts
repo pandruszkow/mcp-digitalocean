@@ -42,7 +42,7 @@ describe("read-only mode refuses every write tool before anything happens", () =
   };
   for (const tool of WRITES) {
     test(`${tool}`, async () => {
-      t = setup(goodRouter, { DO_READ_ONLY: "true" });
+      t = setup(goodRouter, { DO_MCP_READ_ONLY: "true" });
       for (const args of [validArgs[tool], {}, { bogus: 1 }]) {
         const r = await t.call(tool, args);
         assert.equal(r.isError, true);
@@ -57,30 +57,30 @@ describe("read-only mode refuses every write tool before anything happens", () =
     assert.ok(t.mutations().length >= 10);
   });
   test("reads still work", async () => {
-    t = setup(() => ({ json: { droplets: [] } }), { DO_READ_ONLY: "1" });
+    t = setup(() => ({ json: { droplets: [] } }), { DO_MCP_READ_ONLY: "1" });
     assert.equal((await t.call("list_droplets", {})).isError, undefined);
     assert.equal(t.calls.length, 1);
   });
 });
 
 describe("config", () => {
-  test("DO_READ_ONLY: anything except empty/false/0/no/off/n/f is on, so typos fail towards read-only", () => {
+  test("DO_MCP_READ_ONLY: anything except empty/false/0/no/off/n/f is on, so typos fail towards read-only", () => {
     for (const on of ["true", "TRUE", "1", "yes", "on", "y", "t", "enabled", "tru", "2", " x "]) assert.equal(relaxedBool(on), true, on);
     for (const off of ["", " ", "false", "FALSE", " False ", "0", "no", "off", "n", "f"]) assert.equal(relaxedBool(off), false, JSON.stringify(off));
     assert.equal(relaxedBool(undefined), false);
   });
-  test("DO_MUTATION_TAGS is only optional in read-only mode", () => {
-    assert.throws(() => loadConfig({}), /DO_MUTATION_TAGS/);
-    assert.deepEqual(loadConfig({ DO_READ_ONLY: "true" }).mutationAllowedTags, []);
-    assert.equal(loadConfig({ DO_READ_ONLY: "true" }).readOnly, true);
-    assert.equal(loadConfig({ DO_MUTATION_TAGS: "a" }).readOnly, false);
-    assert.throws(() => loadConfig({ DO_READ_ONLY: "true", DO_MUTATION_TAGS: "bad tag" }), /invalid tag/);
+  test("DO_MCP_MUTATION_TAGS is only optional in read-only mode", () => {
+    assert.throws(() => loadConfig({}), /DO_MCP_MUTATION_TAGS/);
+    assert.deepEqual(loadConfig({ DO_MCP_READ_ONLY: "true" }).mutationAllowedTags, []);
+    assert.equal(loadConfig({ DO_MCP_READ_ONLY: "true" }).readOnly, true);
+    assert.equal(loadConfig({ DO_MCP_MUTATION_TAGS: "a" }).readOnly, false);
+    assert.throws(() => loadConfig({ DO_MCP_READ_ONLY: "true", DO_MCP_MUTATION_TAGS: "bad tag" }), /invalid tag/);
   });
 });
 
 // The real thing: spawn the CLI exactly as an MCP client would, over stdio.
 describe("CLI over stdio", () => {
-  const env = (extra: Record<string, string> = {}) => ({ ...(process.env as Record<string, string>), DO_API_TOKEN: "tok", DO_MUTATION_TAGS: "ai-managed", ...extra });
+  const env = (extra: Record<string, string> = {}) => ({ ...(process.env as Record<string, string>), DO_MCP_API_TOKEN: "tok", DO_MCP_MUTATION_TAGS: "ai-managed", ...extra });
   async function listTools(args: string[], extra: Record<string, string> = {}) {
     const transport = new StdioClientTransport({ command: "node", args: ["--import", "tsx", "src/index.ts", ...args], env: env(extra), stderr: "pipe" });
     const client = new Client({ name: "t", version: "0" });
@@ -102,12 +102,12 @@ describe("CLI over stdio", () => {
     assert.equal(call.isError, true);
     assert.match(call.content[0]!.text, /not available in read-only mode/);
   });
-  test("DO_READ_ONLY=true is the same as --read-only, and needs no DO_MUTATION_TAGS", async () => {
-    const { tools } = await listTools([], { DO_READ_ONLY: "true", DO_MUTATION_TAGS: "" });
+  test("DO_MCP_READ_ONLY=true is the same as --read-only, and needs no DO_MCP_MUTATION_TAGS", async () => {
+    const { tools } = await listTools([], { DO_MCP_READ_ONLY: "true", DO_MCP_MUTATION_TAGS: "" });
     assert.equal(tools.length, 20);
   });
-  test("--read-only wins over DO_READ_ONLY=false", async () => {
-    assert.equal((await listTools(["--read-only"], { DO_READ_ONLY: "false" })).tools.length, 20);
+  test("--read-only wins over DO_MCP_READ_ONLY=false", async () => {
+    assert.equal((await listTools(["--read-only"], { DO_MCP_READ_ONLY: "false" })).tools.length, 20);
   });
   const run = (args: string[], extra: Record<string, string> = {}) =>
     new Promise<{ code: number | null; stderr: string }>(resolve => {
@@ -128,8 +128,8 @@ describe("CLI over stdio", () => {
     assert.match(r.stderr, /--read-only/);
   });
   test("missing token fails fast with a clear message", async () => {
-    const r = await run([], { DO_API_TOKEN: "" });
+    const r = await run([], { DO_MCP_API_TOKEN: "" });
     assert.equal(r.code, 1);
-    assert.match(r.stderr, /token is required/);
+    assert.match(r.stderr, /DO_MCP_API_TOKEN is required/);
   });
 });

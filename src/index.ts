@@ -9,9 +9,9 @@ import { dispatch, toolsFor } from "./tools/index.js";
 
 const USAGE = `Usage: mcp-digitalocean [--read-only]
 
-  --read-only   Do not list or run any tool that changes anything (same as DO_READ_ONLY=true).
+  --read-only   Do not list or run any tool that changes anything (same as DO_MCP_READ_ONLY=true).
 
-Environment: DO_API_TOKEN, DO_MUTATION_TAGS (not needed with --read-only), DO_VPC_UUID, DO_ALLOW_USER_DATA, DO_READ_ONLY.
+Environment: DO_MCP_API_TOKEN, DO_MCP_MUTATION_TAGS (not needed with --read-only), DO_MCP_VPC_UUID, DO_MCP_ALLOW_USER_DATA, DO_MCP_READ_ONLY.
 `;
 
 let args;
@@ -28,8 +28,8 @@ if (args.help) {
 
 let config, token;
 try {
-  config = loadConfig(args["read-only"] ? { ...process.env, DO_READ_ONLY: "true" } : process.env);
-  token = parseToken(process.env.DO_API_TOKEN);
+  config = loadConfig(args["read-only"] ? { ...process.env, DO_MCP_READ_ONLY: "true" } : process.env);
+  token = parseToken(process.env.DO_MCP_API_TOKEN);
 } catch (e) {
   console.error(`mcp-digitalocean: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
@@ -37,7 +37,7 @@ try {
 if (config.readOnly) {
   console.error("mcp-digitalocean: read-only mode: write tools are not exposed.");
 } else if (!config.vpcUuid) {
-  console.error("mcp-digitalocean: warning: DO_VPC_UUID is not set; new Droplets go into the region's default VPC, which may be shared with other workloads.");
+  console.error("mcp-digitalocean: warning: DO_MCP_VPC_UUID is not set; new Droplets go into the region's default VPC, which may be shared with other workloads.");
 }
 const ctx = { api: new DoApi(token), config, readOnly: config.readOnly };
 

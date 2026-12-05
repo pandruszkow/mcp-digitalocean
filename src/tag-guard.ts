@@ -1,6 +1,6 @@
 import { ToolError } from "./errors.js";
 
-// Pure tag-policy helpers. "Permitted" = listed in DO_MUTATION_TAGS.
+// Pure tag-policy helpers. "Permitted" = listed in DO_MCP_MUTATION_TAGS.
 
 /** Existing resource: it must carry at least one permitted tag. */
 export function carriesPermittedTag(tags: readonly string[] | null | undefined, allowed: readonly string[]): boolean {

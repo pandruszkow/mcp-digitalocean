@@ -25,7 +25,7 @@ export function setup(router: Router, env: Record<string, string | undefined> = 
     if (r.status === 204) return new Response(null, { status: 204 });
     return new Response(r.text ?? JSON.stringify(r.json ?? {}), { status: r.status ?? 200, headers: r.headers });
   }) as typeof fetch;
-  const config: Config = loadConfig({ DO_MUTATION_TAGS: "ai-managed,sandbox", ...env });
+  const config: Config = loadConfig({ DO_MCP_MUTATION_TAGS: "ai-managed,sandbox", ...env });
   const ctx = { api: new DoApi("tok"), config, readOnly: config.readOnly };
   return {
     calls,

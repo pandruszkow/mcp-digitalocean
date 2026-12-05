@@ -144,18 +144,18 @@ describe("H3: create gate", () => {
     assert.deepEqual(t.calls.at(-1)!.body, { ...base, tags: ["ai-managed", "sandbox"], ssh_keys: [123], monitoring: true });
   });
   test("VPC is pinned from config and the model cannot choose one", async () => {
-    t = setup(droplets({}), { DO_VPC_UUID: UUID });
+    t = setup(droplets({}), { DO_MCP_VPC_UUID: UUID });
     await t.call("create_droplet", { ...base, tags: TAGGED });
     assert.equal((t.calls.at(-1)!.body as Record<string, unknown>).vpc_uuid, UUID);
     const r = await t.call("create_droplet", { ...base, tags: TAGGED, vpc_uuid: UUID2 });
     assert.match(text(r), /Invalid arguments/);
   });
-  test("user_data is allowed by default and refused only with DO_ALLOW_USER_DATA=false", async () => {
+  test("user_data is allowed by default and refused only with DO_MCP_ALLOW_USER_DATA=false", async () => {
     t = setup(droplets({}));
     assert.equal((await t.call("create_droplet", { ...base, tags: TAGGED, user_data: "#!/bin/sh" })).isError, undefined);
     assert.equal((t.mutations()[0]!.body as Record<string, unknown>).user_data, "#!/bin/sh");
     t.restore();
-    t = setup(droplets({}), { DO_ALLOW_USER_DATA: "false" });
+    t = setup(droplets({}), { DO_MCP_ALLOW_USER_DATA: "false" });
     const r = await t.call("create_droplet", { ...base, tags: TAGGED, user_data: "#!/bin/sh" });
     assert.match(text(r), /user_data is disabled/);
     assert.equal(t.mutations().length, 0);
@@ -349,9 +349,9 @@ describe("DoApi hardening and error handling", () => {
 });
 
 describe("config", () => {
-  const ok = { DO_MUTATION_TAGS: "a,b" };
+  const ok = { DO_MCP_MUTATION_TAGS: "a,b" };
   test("valid", () => {
-    const c = loadConfig({ ...ok, DO_MUTATION_TAGS: " a , b ,a" });
+    const c = loadConfig({ ...ok, DO_MCP_MUTATION_TAGS: " a , b ,a" });
     assert.deepEqual(c.mutationAllowedTags, ["a", "b"]);
     assert.equal(c.allowUserData, true);
     assert.equal(c.vpcUuid, undefined);
@@ -359,18 +359,18 @@ describe("config", () => {
   test("token is trimmed; whitespace/newlines inside are refused", () => {
     assert.equal(parseToken(" tok\n"), "tok");
     assert.throws(() => parseToken("to k"), /whitespace/);
-    assert.throws(() => parseToken(""), /required/);
+    assert.throws(() => parseToken(""), /DO_MCP_API_TOKEN is required/);
     assert.throws(() => parseToken(undefined), /required/);
   });
   test("tags are validated", () => {
-    for (const bad of ["*", "a b", ",,,", "", "x/y", "é"]) assert.throws(() => loadConfig({ ...ok, DO_MUTATION_TAGS: bad }), /DO_MUTATION_TAGS/, bad);
+    for (const bad of ["*", "a b", ",,,", "", "x/y", "é"]) assert.throws(() => loadConfig({ ...ok, DO_MCP_MUTATION_TAGS: bad }), /DO_MCP_MUTATION_TAGS/, bad);
   });
-  test("DO_VPC_UUID / DO_ALLOW_USER_DATA parsing", () => {
-    assert.throws(() => loadConfig({ ...ok, DO_VPC_UUID: "nope" }), /UUID/);
-    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: "TRUE" }).allowUserData, true);
-    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: " FALSE " }).allowUserData, false);
-    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: "0" }).allowUserData, false);
-    assert.equal(loadConfig({ ...ok, DO_ALLOW_USER_DATA: "" }).allowUserData, true);
-    assert.throws(() => loadConfig({ ...ok, DO_ALLOW_USER_DATA: "yes" }), /true.*false/);
+  test("DO_MCP_VPC_UUID / DO_MCP_ALLOW_USER_DATA parsing", () => {
+    assert.throws(() => loadConfig({ ...ok, DO_MCP_VPC_UUID: "nope" }), /UUID/);
+    assert.equal(loadConfig({ ...ok, DO_MCP_ALLOW_USER_DATA: "TRUE" }).allowUserData, true);
+    assert.equal(loadConfig({ ...ok, DO_MCP_ALLOW_USER_DATA: " FALSE " }).allowUserData, false);
+    assert.equal(loadConfig({ ...ok, DO_MCP_ALLOW_USER_DATA: "0" }).allowUserData, false);
+    assert.equal(loadConfig({ ...ok, DO_MCP_ALLOW_USER_DATA: "" }).allowUserData, true);
+    assert.throws(() => loadConfig({ ...ok, DO_MCP_ALLOW_USER_DATA: "yes" }), /true.*false/);
   });
 });

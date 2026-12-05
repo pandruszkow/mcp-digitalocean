@@ -57,12 +57,12 @@ export const tools = [
       backups: z.boolean().optional(),
       ipv6: z.boolean().optional(),
       monitoring: z.boolean().optional(),
-      user_data: z.string().max(65_536).optional().describe("Cloud-init user data (rejected only if the operator set DO_ALLOW_USER_DATA=false)"),
+      user_data: z.string().max(65_536).optional().describe("Cloud-init user data (rejected only if the operator set DO_MCP_ALLOW_USER_DATA=false)"),
     }),
     async run(a, ctx) {
       assertCreateTags(a.tags, ctx.config.mutationAllowedTags);
       if (a.user_data !== undefined && !ctx.config.allowUserData) {
-        throw new ToolError("user_data is disabled on this server (DO_ALLOW_USER_DATA=false)");
+        throw new ToolError("user_data is disabled on this server (DO_MCP_ALLOW_USER_DATA=false)");
       }
       if (typeof a.image === "number") await requireImage(ctx, a.image);
       return ctx.api.post("/droplets", {

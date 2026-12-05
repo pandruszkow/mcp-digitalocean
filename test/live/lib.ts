@@ -26,9 +26,9 @@ export function track(type: ItemType, id: string | number, role?: string): void 
 export const own = (type: ItemType, role: string) => ledger.find(x => x.type === type && x.role === role)?.id;
 
 export function token(): string {
-  const t = process.env.DO_API_TOKEN?.trim();
+  const t = process.env.DO_MCP_API_TOKEN?.trim();
   if (!t) {
-    console.error("DO_API_TOKEN is required");
+    console.error("DO_MCP_API_TOKEN is required");
     process.exit(2);
   }
   return t;
@@ -98,7 +98,7 @@ export async function startServer(env: Record<string, string>, args: string[] = 
   const transport = new StdioClientTransport({
     command: "node",
     args: ["--import", "tsx", "src/index.ts", ...args],
-    env: { ...(process.env as Record<string, string>), DO_API_TOKEN: token(), ...env }, // keep proxy/CA variables
+    env: { ...(process.env as Record<string, string>), DO_MCP_API_TOKEN: token(), ...env }, // keep proxy/CA variables
     stderr: "pipe",
   });
   const client = new Client({ name: "live-test", version: "0" });

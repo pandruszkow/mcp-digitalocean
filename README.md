@@ -19,11 +19,11 @@ npm run build
 ## Configuration
 | Variable | Required | Description |
 |---|---|---|
-| `DO_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
-| `DO_MUTATION_TAGS` | yes, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
-| `DO_VPC_UUID` | no, but set it | Every created Droplet goes into this VPC and the model can't pick another. If unset, Droplets land in the region's default VPC, which is usually shared with your other workloads. A warning is printed at startup. |
-| `DO_ALLOW_USER_DATA` | no | Defaults to `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
-| `DO_READ_ONLY` | no | Same as `--read-only`, see below. |
+| `DO_MCP_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
+| `DO_MCP_MUTATION_TAGS` | yes, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
+| `DO_MCP_VPC_UUID` | no, but set it | Every created Droplet goes into this VPC and the model can't pick another. If unset, Droplets land in the region's default VPC, which is usually shared with your other workloads. A warning is printed at startup. |
+| `DO_MCP_ALLOW_USER_DATA` | no | Defaults to `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
+| `DO_MCP_READ_ONLY` | no | Same as `--read-only`, see below. |
 
 ## Usage
 ```json
@@ -33,25 +33,25 @@ npm run build
       "command": "node",
       "args": ["/path/to/mcp-digitalocean/dist/index.js"],
       "env": {
-        "DO_API_TOKEN": "dop_v1_...",
-        "DO_MUTATION_TAGS": "ai-managed,sandbox",
-        "DO_VPC_UUID": "00000000-0000-0000-0000-000000000000"
+        "DO_MCP_API_TOKEN": "dop_v1_...",
+        "DO_MCP_MUTATION_TAGS": "ai-managed,sandbox",
+        "DO_MCP_VPC_UUID": "00000000-0000-0000-0000-000000000000"
       }
     }
   }
 }
 ```
 
-Or leave `DO_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
+Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
 ## Read-only mode
-Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. `DO_MUTATION_TAGS` isn't needed in this mode.
+Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. `DO_MCP_MUTATION_TAGS` isn't needed in this mode.
 
 ```json
 "args": ["/path/to/mcp-digitalocean/dist/index.js", "--read-only"]
 ```
 
-`DO_READ_ONLY=true` does the same, and `--read-only` wins over `DO_READ_ONLY=false`. The env var is parsed the way GitHub's MCP server parses its read-only switch: empty, `false`, `0`, `no`, `off`, `n` and `f` mean off, anything else means on, so a typo fails towards read-only. Unknown arguments are an error, so `--readonly` isn't silently ignored.
+`DO_MCP_READ_ONLY=true` does the same, and `--read-only` wins over `DO_MCP_READ_ONLY=false`. The env var is parsed the way GitHub's MCP server parses its read-only switch: empty, `false`, `0`, `no`, `off`, `n` and `f` mean off, anything else means on, so a typo fails towards read-only. Unknown arguments are an error, so `--readonly` isn't silently ignored.
 
 GitHub's remote server does this with an `X-MCP-Readonly` request header. A header needs an HTTP transport and this server only speaks stdio, so the argument and the env var are the local equivalent (GitHub's own local server uses `--read-only` and `GITHUB_READ_ONLY`). Every tool also carries the MCP `readOnlyHint` annotation for clients that use it. That is only a hint. The enforcement is the filtering above.
 
@@ -71,7 +71,7 @@ GitHub's remote server does this with an `X-MCP-Readonly` request header. A head
 Domains, SSH keys, reserved IPs and projects can't be tagged in DigitalOcean, so there is nothing to gate on and no write tools for them.
 
 ## How the gate works
-**Creating.** Every tag you pass must be in `DO_MUTATION_TAGS`. One permitted tag next to a foreign one is refused: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups.
+**Creating.** Every tag you pass must be in `DO_MCP_MUTATION_TAGS`. One permitted tag next to a foreign one is refused: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups.
 
 **Changing or deleting.** The resource is fetched first and must carry at least one permitted tag. If the response looks wrong the call fails rather than proceeding.
 
@@ -108,10 +108,10 @@ npm run check     # typecheck src and tests
 
 ```sh
 # read/write, like the server's default: creates droplets, volumes and snapshots, which cost money
-DO_API_TOKEN=... npm run test:live
+DO_MCP_API_TOKEN=... npm run test:live
 
 # starts the server with --read-only: reads, plus a check that no write tool is exposed. Creates nothing.
-DO_API_TOKEN=... npm run test:live -- --read-only
+DO_MCP_API_TOKEN=... npm run test:live -- --read-only
 ```
 
 Everything it creates is named `mcpdo-*` or tagged `mcpdo-*`, and is written to `.live-ledger.json` as it appears. It never mutates a resource it didn't create: the gate tests use "victim" resources it makes itself, tagged with a tag the server isn't configured for. Anything it can't exercise (missing scope, rate limit, `--read-only`) is reported as SKIP with a reason instead of passing quietly.
@@ -143,7 +143,7 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 
 ## Future improvements
 - [ ] Close the gaps above with a fully scoped throwaway token
-- [ ] Make `DO_VPC_UUID` required instead of recommended
+- [ ] Make `DO_MCP_VPC_UUID` required instead of recommended
 - [ ] `project_id` on create, so test resources land in a project rather than the default one
 - [ ] A tool to snapshot a permitted volume or Droplet
 - [ ] CI for `npm test` and `npm run check`
