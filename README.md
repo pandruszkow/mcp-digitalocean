@@ -14,7 +14,7 @@ There isn't one. `npm exec` fetches the repo from GitHub, compiles it and runs i
 |---|---|---|
 | `DO_MCP_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
 | `DO_MCP_MUTATION_TAGS` | one of the two, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Matched exactly, case-sensitively. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
-| `DO_MCP_MUTATION_NAME_PREFIXES` | one of the two, unless read-only | Comma-separated name prefixes the model may mutate, e.g. `mcp-,sandbox-`, for resources you can't tag from the web console. Matched case-insensitively at the start of the name, 3 to 63 characters of letters, digits, `.`, `_` and `-`. Independent of the tags: a resource is permitted if **either** matches. |
+| `DO_MCP_MUTATION_NAME_PREFIXES` | one of the two, unless read-only | Comma-separated name prefixes the model may mutate, e.g. `mcp-,AI.Dev.`, for resources you can't tag from the web console. Matched case-insensitively at the start of the name, 3 to 63 characters of letters, digits, `.`, `_` and `-`. Independent of the tags: a resource is permitted if **either** matches. |
 | `DO_MCP_VPC_UUID` | no, but set it | Every created Droplet goes into this VPC and the model can't pick another. If unset, Droplets land in the region's default VPC, which is usually shared with your other workloads. A warning is printed at startup. |
 | `DO_MCP_ALLOW_USER_DATA` | no | Defaults to `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
 | `DO_MCP_READ_ONLY` | no | Same as `--read-only`, see below. |
@@ -29,12 +29,15 @@ There isn't one. `npm exec` fetches the repo from GitHub, compiles it and runs i
       "env": {
         "DO_MCP_API_TOKEN": "dop_v1_...",
         "DO_MCP_MUTATION_TAGS": "ai-managed,sandbox",
+        "DO_MCP_MUTATION_NAME_PREFIXES": "mcp-,AI.Dev.",
         "DO_MCP_VPC_UUID": "00000000-0000-0000-0000-000000000000"
       }
     }
   }
 }
 ```
+
+The tags (`ai-managed`, `sandbox`) and name prefixes (`mcp-`, `AI.Dev.`) above are the ones I use, so swap in your own. Nothing is permitted by default: with neither variable set the server refuses to start, unless it's read-only.
 
 The first start is slow because it clones and compiles; npm caches the result. This runs whatever is on `main`, with your DigitalOcean token in its environment. To freeze it, pin a commit: `git+https://github.com/pandruszkow/mcp-digitalocean.git#<commit>`.
 
@@ -70,7 +73,15 @@ GitHub's remote server does this with an `X-MCP-Readonly` request header. A head
 Domains, SSH keys, reserved IPs and projects can't be tagged in DigitalOcean, so there is nothing to gate on and no write tools for them.
 
 ## How the gate works
-An agent can ask what it may touch with `get_mutation_policy`. It returns the permitted tags and the permitted name prefixes as two separate lists, plus whether the server is read-only, and it makes no DigitalOcean call. It's a read tool, so it's there in `--read-only` mode too.
+An agent can ask what it may touch with `get_mutation_policy`. It returns the permitted tags and the permitted name prefixes as two separate lists, plus whether the server is read-only, and it makes no DigitalOcean call. It's a read tool, so it's there in `--read-only` mode too. With the config above it answers:
+
+```json
+{
+  "mutation_tags": ["ai-managed", "sandbox"],
+  "mutation_name_prefixes": ["mcp-", "AI.Dev."],
+  "read_only": false
+}
+```
 
 **Creating.** The new resource needs a permitted tag, or a name that starts with a permitted prefix. Every tag you pass must be in `DO_MCP_MUTATION_TAGS`, and that holds even when the name matches a prefix: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups. A prefix lets you skip tagging. It never lets in a foreign tag.
 
