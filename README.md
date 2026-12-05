@@ -7,14 +7,7 @@ A full-access DigitalOcean token is too much to hand to an LLM. This server puts
 Databases, Kubernetes, load balancers and VPCs are not supported. Their API objects either hold credentials or can't be tagged, and I couldn't gate them reliably. Earlier versions had them; the git history shows why they went.
 
 ## Installation
-Needs Node 20 or newer (I only tested 22).
-
-```sh
-git clone https://github.com/pandruszkow/mcp-digitalocean.git
-cd mcp-digitalocean
-npm install
-npm run build
-```
+There isn't one. `npx` fetches the repo from GitHub, compiles it and runs it, so the MCP client config below is all you need. It wants Node 20 or newer (I've only tested 22) and `git` on your `PATH`.
 
 ## Configuration
 | Variable | Required | Description |
@@ -30,8 +23,8 @@ npm run build
 {
   "mcpServers": {
     "digitalocean": {
-      "command": "node",
-      "args": ["/path/to/mcp-digitalocean/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "git+https://github.com/pandruszkow/mcp-digitalocean.git"],
       "env": {
         "DO_MCP_API_TOKEN": "dop_v1_...",
         "DO_MCP_MUTATION_TAGS": "ai-managed,sandbox",
@@ -42,7 +35,7 @@ npm run build
 }
 ```
 
-Replace `/path/to/mcp-digitalocean` with the absolute path of your clone (`pwd` inside it prints it). `dist/` isn't in git, so run `npm run build` first or that file won't exist. If the server won't start, your MCP client's log for it shows why.
+The first start is slow because it clones and compiles; `npx` caches the result. This runs whatever is on `main`, with your DigitalOcean token in its environment. To freeze it, pin a commit: `git+https://github.com/pandruszkow/mcp-digitalocean.git#<commit>`.
 
 Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
@@ -50,7 +43,7 @@ Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that st
 Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. `DO_MCP_MUTATION_TAGS` isn't needed in this mode.
 
 ```json
-"args": ["/path/to/mcp-digitalocean/dist/index.js", "--read-only"]
+"args": ["-y", "git+https://github.com/pandruszkow/mcp-digitalocean.git", "--read-only"]
 ```
 
 `DO_MCP_READ_ONLY=true` does the same, and `--read-only` wins over `DO_MCP_READ_ONLY=false`. The env var is parsed the way GitHub's MCP server parses its read-only switch: empty, `false`, `0`, `no`, `off`, `n` and `f` mean off, anything else means on, so a typo fails towards read-only. Unknown arguments are an error, so `--readonly` isn't silently ignored.
@@ -99,6 +92,16 @@ Create a custom-scope token and grant only what you use. DigitalOcean scopes can
 
 Don't grant database, Kubernetes, load balancer, VPC or app scopes. Nothing here needs them.
 
+## Development
+```sh
+git clone https://github.com/pandruszkow/mcp-digitalocean.git
+cd mcp-digitalocean
+npm install    # also compiles to dist/, via the prepare script
+DO_MCP_API_TOKEN=... DO_MCP_MUTATION_TAGS=ai-managed npm run dev
+```
+
+To point an MCP client at your clone instead of GitHub, use `"command": "node"` and `"args": ["/absolute/path/to/mcp-digitalocean/dist/index.js"]`.
+
 ## Tests
 ```sh
 npm test          # 84 offline tests: a mocked API, plus the real CLI run over stdio
@@ -141,6 +144,7 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 - [ ] Anything other than Linux, Node 22 and the MCP SDK's own client. Not tried in Claude Desktop, Claude Code, Cursor, Windows or macOS. Node 20 is claimed in `package.json` and untested.
 - [ ] Real failures. Timeouts, oversized responses, redirects, 5xx and 429 from the server's own calls are only covered by mocks.
 - [ ] The default (read/write) mode of `npm run test:live`. I rewrote the harness in TypeScript after the live runs above, and against a real account I have only run its `--read-only` mode.
+- [ ] Starting through `npx` inside a real MCP client. I simulated it on Linux: `npx` from a git URL cloned, built and ran the server, and a full MCP handshake over stdio listed the right tools. Not tried in Claude Desktop, and not against the real GitHub URL until this is merged to `main`.
 - [ ] How real MCP clients treat `--read-only` and the `readOnlyHint` annotations. I only used the SDK's own client.
 
 ## Future improvements
