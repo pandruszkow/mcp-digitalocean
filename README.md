@@ -42,6 +42,8 @@ npm run build
 }
 ```
 
+Replace `/path/to/mcp-digitalocean` with the absolute path of your clone (`pwd` inside it prints it). `dist/` isn't in git, so run `npm run build` first or that file won't exist. If the server won't start, your MCP client's log for it shows why.
+
 Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
 ## Read-only mode
