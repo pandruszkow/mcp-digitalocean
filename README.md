@@ -43,7 +43,7 @@ It's `npm exec` and not `npx` on purpose. On npm 9 and 10.0 (Debian packages 9.2
 Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
 ## Read-only mode
-Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. Neither `DO_MCP_MUTATION_TAGS` nor `DO_MCP_MUTATION_NAME_PREFIXES` is needed in this mode.
+Read/write is the default. Pass `--read-only` and the server lists only the 21 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. Neither `DO_MCP_MUTATION_TAGS` nor `DO_MCP_MUTATION_NAME_PREFIXES` is needed in this mode.
 
 ```json
 "args": ["exec", "-y", "--", "git+https://github.com/pandruszkow/mcp-digitalocean.git", "--read-only"]
@@ -65,10 +65,13 @@ GitHub's remote server does this with an `X-MCP-Readonly` request header. A head
 | Reserved IPs | yes | none |
 | Projects and their resources | yes | none |
 | Account | yes | none |
+| This server's own policy | `get_mutation_policy` | none |
 
 Domains, SSH keys, reserved IPs and projects can't be tagged in DigitalOcean, so there is nothing to gate on and no write tools for them.
 
 ## How the gate works
+An agent can ask what it may touch with `get_mutation_policy`. It returns the permitted tags and the permitted name prefixes as two separate lists, plus whether the server is read-only, and it makes no DigitalOcean call. It's a read tool, so it's there in `--read-only` mode too.
+
 **Creating.** The new resource needs a permitted tag, or a name that starts with a permitted prefix. Every tag you pass must be in `DO_MCP_MUTATION_TAGS`, and that holds even when the name matches a prefix: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups. A prefix lets you skip tagging. It never lets in a foreign tag.
 
 **Changing or deleting.** The resource is fetched first and must carry a permitted tag **or** have a name starting with a permitted prefix. Tags and prefixes are separate lists and either one is enough. If the response looks wrong the call fails rather than proceeding.
@@ -107,7 +110,7 @@ To point an MCP client at your clone instead of GitHub, use `"command": "node"` 
 
 ## Tests
 ```sh
-npm test          # 112 offline tests: a mocked API, plus the real CLI run over stdio
+npm test          # 116 offline tests: a mocked API, plus the real CLI run over stdio
 npm run check     # typecheck src and tests
 ```
 

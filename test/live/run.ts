@@ -33,6 +33,8 @@ try {
   // ---------------------------------------------------------------- reads
   const names = await srv.tools();
   check("tool list has none of the removed modules", names.length > 0 && !names.some(n => /database|kubernetes|load_balancer|vpc/.test(n)), `${names.length} tools`);
+  x = await call("get_mutation_policy");
+  check("get_mutation_policy reports the configured tag and read-only state", !x.isError && JSON.stringify(x.json?.mutation_tags) === JSON.stringify([PERMITTED]) && x.json?.read_only === READONLY, x.text.replace(/\s+/g, " "));
   for (const [tool, args] of [["get_account", {}], ["list_droplets", {}], ["list_volumes", {}], ["list_snapshots", {}], ["list_domains", {}], ["list_ssh_keys", {}], ["list_projects", {}], ["get_project", { id: "default" }], ["list_project_resources", { id: "default" }], ["list_firewalls", {}], ["list_reserved_ips", {}]] as const) {
     x = await call(tool, args);
     if (x.isError && DENIED.test(x.text)) skip(`read: ${tool}`, "token lacks the scope; DO's 403 was passed through cleanly");
@@ -66,7 +68,7 @@ try {
   }
 
   if (READONLY) {
-    check("--read-only: only read tools are listed", names.length === 20 && names.every(n => /^(list|get)_/.test(n)), `${names.length} tools`);
+    check("--read-only: only read tools are listed", names.length === 21 && names.every(n => /^(list|get)_/.test(n)), `${names.length} tools`);
     for (const tool of WRITE_TOOLS) check(`--read-only: ${tool} is refused`, (x = await call(tool, {})).isError && /not available in read-only mode/.test(x.text), x.text);
     for (const what of ["tagged creates, lifecycle, volumes, snapshots, firewalls, deletes", "gate refusals (they need the write tools)"]) skip(what, "--read-only");
   } else {
