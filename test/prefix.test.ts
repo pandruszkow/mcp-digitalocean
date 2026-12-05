@@ -93,6 +93,18 @@ describe("existing resources: a permitted tag OR a prefixed name", () => {
     assert.match(text(await t.call("create_droplet", { ...base, name: "mcp-new", tags: ["AI-Managed"] })), /not permitted: \[AI-Managed\]/);
     assert.equal((await t.call("create_droplet", { ...base, name: "MCP-new" })).isError, undefined); // but a name in any case is fine
   });
+  test("AI.Dev.: any case matches, and the dots are literal characters, not wildcards", async () => {
+    const names: Record<number, string> = { 60: "AI.Dev.web", 61: "ai.dev.web", 62: "AI.DEV.Web", 63: "ai-dev-web", 64: "AIxDevx", 65: "ai.dev", 66: "my.ai.dev.web" };
+    const r: Router = (m, p) => {
+      const id = /^\/v2\/droplets\/(\d+)$/.exec(p)?.[1];
+      return m === "GET" && id && names[+id] ? { json: { droplet: { name: names[+id], tags: [] } } } : router(m, p);
+    };
+    t = setup(r, { ...TAGS, DO_MCP_MUTATION_NAME_PREFIXES: "AI.Dev." });
+    for (const id of [60, 61, 62]) assert.equal((await t.call("delete_droplet", { id })).isError, undefined, names[id]);
+    for (const id of [63, 64, 65, 66]) assert.equal((await t.call("delete_droplet", { id })).isError, true, names[id]); // hyphens, x, missing final dot, not at the start
+    assert.equal((await t.call("create_droplet", { ...base, name: "ai.dev.new" })).isError, undefined);
+    assert.equal((await t.call("create_droplet", { ...base, name: "ai-dev-new" })).isError, true);
+  });
   test("an Unicode look-alike of a letter does not match (ASCII-only case folding)", async () => {
     const r: Router = (m, p) => (m === "GET" && p === "/v2/droplets/51" ? { json: { droplet: { name: "\u212Aabc-x", tags: [] } } } : router(m, p)); // Kelvin sign
     t = setup(r, { ...TAGS, DO_MCP_MUTATION_NAME_PREFIXES: "kab" });
@@ -214,10 +226,10 @@ describe("firewalls are gated on what they select, never on their own name", () 
 
 describe("get_mutation_policy", () => {
   test("reports tags and name prefixes as two separate lists, without touching the API", async () => {
-    t = setup(router, { DO_MCP_MUTATION_TAGS: "ai-managed, sandbox", DO_MCP_MUTATION_NAME_PREFIXES: "MCP-,dev." });
+    t = setup(router, { DO_MCP_MUTATION_TAGS: "ai-managed, sandbox", DO_MCP_MUTATION_NAME_PREFIXES: "MCP-,AI.Dev." });
     const r = await t.call("get_mutation_policy", {});
     assert.equal(r.isError, undefined);
-    assert.deepEqual(JSON.parse(text(r)), { mutation_tags: ["ai-managed", "sandbox"], mutation_name_prefixes: ["MCP-", "dev."], read_only: false });
+    assert.deepEqual(JSON.parse(text(r)), { mutation_tags: ["ai-managed", "sandbox"], mutation_name_prefixes: ["MCP-", "AI.Dev."], read_only: false });
     assert.equal(t.calls.length, 0);
   });
   test("an unconfigured list is an empty list, not missing", async () => {

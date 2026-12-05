@@ -110,7 +110,7 @@ To point an MCP client at your clone instead of GitHub, use `"command": "node"` 
 
 ## Tests
 ```sh
-npm test          # 116 offline tests: a mocked API, plus the real CLI run over stdio
+npm test          # 117 offline tests: a mocked API, plus the real CLI run over stdio
 npm run check     # typecheck src and tests
 ```
 
