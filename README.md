@@ -13,7 +13,8 @@ There isn't one. `npm exec` fetches the repo from GitHub, compiles it and runs i
 | Variable | Required | Description |
 |---|---|---|
 | `DO_MCP_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
-| `DO_MCP_MUTATION_TAGS` | yes, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
+| `DO_MCP_MUTATION_TAGS` | one of the two, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Matched exactly, case-sensitively. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
+| `DO_MCP_MUTATION_NAME_PREFIXES` | one of the two, unless read-only | Comma-separated name prefixes the model may mutate, e.g. `mcp-,sandbox-`, for resources you can't tag from the web console. Matched case-insensitively at the start of the name, 3 to 63 characters of letters, digits, `.`, `_` and `-`. Independent of the tags: a resource is permitted if **either** matches. |
 | `DO_MCP_VPC_UUID` | no, but set it | Every created Droplet goes into this VPC and the model can't pick another. If unset, Droplets land in the region's default VPC, which is usually shared with your other workloads. A warning is printed at startup. |
 | `DO_MCP_ALLOW_USER_DATA` | no | Defaults to `true`. Set `false` to make `create_droplet` refuse cloud-init `user_data`. |
 | `DO_MCP_READ_ONLY` | no | Same as `--read-only`, see below. |
@@ -42,7 +43,7 @@ It's `npm exec` and not `npx` on purpose. On npm 9 and 10.0 (Debian packages 9.2
 Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
 ## Read-only mode
-Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. `DO_MCP_MUTATION_TAGS` isn't needed in this mode.
+Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. Neither `DO_MCP_MUTATION_TAGS` nor `DO_MCP_MUTATION_NAME_PREFIXES` is needed in this mode.
 
 ```json
 "args": ["exec", "-y", "--", "git+https://github.com/pandruszkow/mcp-digitalocean.git", "--read-only"]
@@ -68,13 +69,13 @@ GitHub's remote server does this with an `X-MCP-Readonly` request header. A head
 Domains, SSH keys, reserved IPs and projects can't be tagged in DigitalOcean, so there is nothing to gate on and no write tools for them.
 
 ## How the gate works
-**Creating.** Every tag you pass must be in `DO_MCP_MUTATION_TAGS`. One permitted tag next to a foreign one is refused: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups.
+**Creating.** The new resource needs a permitted tag, or a name that starts with a permitted prefix. Every tag you pass must be in `DO_MCP_MUTATION_TAGS`, and that holds even when the name matches a prefix: in DigitalOcean tags are selectors (firewalls and load balancers pick their targets by tag), so a stray `prod` tag would pull the new resource into production's groups. A prefix lets you skip tagging. It never lets in a foreign tag.
 
-**Changing or deleting.** The resource is fetched first and must carry at least one permitted tag. If the response looks wrong the call fails rather than proceeding.
+**Changing or deleting.** The resource is fetched first and must carry a permitted tag **or** have a name starting with a permitted prefix. Tags and prefixes are separate lists and either one is enough. If the response looks wrong the call fails rather than proceeding.
 
-**Things a request points at count too.** A numeric `image` on `create_droplet`, a `snapshot_id` on `create_volume`, and the Droplet in `attach_volume`/`detach_volume` must each carry a permitted tag. For attach and detach both sides are checked before anything is sent.
+**Things a request points at count too.** A numeric `image` on `create_droplet`, a `snapshot_id` on `create_volume`, and the Droplet in `attach_volume`/`detach_volume` must each pass that same test. For attach and detach both sides are checked before anything is sent.
 
-**Firewalls are not taggable.** A firewall's `tags` and `droplet_ids` choose the Droplets it applies to. So a firewall can only be created or deleted if every tag it selects is permitted and every Droplet it selects carries a permitted tag. One that selects nothing can't be verified and is refused.
+**Firewalls are not taggable.** A firewall's `tags` and `droplet_ids` choose the Droplets it applies to. So a firewall can only be created or deleted if every tag it selects is permitted and every Droplet it selects passes the test above (by tag or by name). The firewall's own name counts for nothing: one called `mcp-fw` that applies to production is still refused. One that selects nothing can't be verified and is refused.
 
 **Bodies are built field by field.** Nothing from the model is forwarded as-is, and unknown arguments are rejected, so `volumes`, `vpc_uuid` and friends can't be smuggled into a create. Identifiers are validated (integers, UUIDs, hostnames, fingerprints, IPs) and encoded as a single path segment, and the API client refuses any URL that isn't exactly `https://api.digitalocean.com/v2` plus the path it built.
 
@@ -82,7 +83,7 @@ Domains, SSH keys, reserved IPs and projects can't be tagged in DigitalOcean, so
 This is an application-level gate, not a sandbox. If this process or its token is compromised, the token's scopes are all that limits the damage.
 
 * A tagged Droplet is a foothold. It has internet access and can reach whatever its VPC reaches, and `user_data` is allowed by default, so the model can run code on it. Use a dedicated VPC and keep real workloads firewalled from it.
-* The permitted tags are only as trustworthy as your account. Anyone or anything with DigitalOcean access can tag a production resource `ai-managed`, and it becomes deletable here.
+* The permitted tags and prefixes are only as trustworthy as your account. Anyone or anything with DigitalOcean access can tag a production resource `ai-managed`, or rename it `mcp-prod`, and it becomes deletable here. Keep prefixes specific: a prefix like `web-` would put every matching resource in reach. Names aren't unique in DigitalOcean, which doesn't matter here because every call is by ID.
 * Droplet names, volume descriptions, DNS TXT records and so on end up in the model's context and can carry prompt injection. The gate limits what injected instructions can do. It doesn't stop them being read.
 * Reads are not redacted. The account email and SSH public keys are visible to the model.
 
@@ -106,7 +107,7 @@ To point an MCP client at your clone instead of GitHub, use `"command": "node"` 
 
 ## Tests
 ```sh
-npm test          # 84 offline tests: a mocked API, plus the real CLI run over stdio
+npm test          # 112 offline tests: a mocked API, plus the real CLI run over stdio
 npm run check     # typecheck src and tests
 ```
 
@@ -146,6 +147,7 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 - [ ] Anything other than Linux, Node 22 and the MCP SDK's own client. Not tried in Claude Desktop, Claude Code, Cursor, Windows or macOS. Node 20 is claimed in `package.json` and untested.
 - [ ] Real failures. Timeouts, oversized responses, redirects, 5xx and 429 from the server's own calls are only covered by mocks.
 - [ ] The default (read/write) mode of `npm run test:live`. I rewrote the harness in TypeScript after the live runs above, and against a real account I have only run its `--read-only` mode.
+- [ ] Name-prefix gating against a real account. It's covered by offline tests only, and I haven't checked which names the DigitalOcean API returns for images, snapshots and firewalls.
 - [ ] Starting through `npm exec` inside a real MCP client. From the real GitHub URL it cloned, compiled and ran on npm 9.2.0 and 10.9.9 (Linux, Node 22), and a handshake over stdio listed the right tools. The `npx` form fails silently on npm 9.2.0, which is what a real Claude Desktop setup was running. I haven't seen the `npm exec` form work inside Claude Desktop, on a real Node 20, or with Debian's patched npm.
 - [ ] How real MCP clients treat `--read-only` and the `readOnlyHint` annotations. I only used the SDK's own client.
 

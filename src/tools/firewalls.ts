@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { path } from "../do-api.js";
 import { ToolError } from "../errors.js";
-import { assertAllPermitted } from "../tag-guard.js";
+import { assertAllPermitted } from "../policy.js";
 import { requireDroplet } from "../guards.js";
 import * as s from "../schemas.js";
 import { defineTool, type ToolContext } from "./types.js";

@@ -11,7 +11,7 @@ const USAGE = `Usage: mcp-digitalocean [--read-only]
 
   --read-only   Do not list or run any tool that changes anything (same as DO_MCP_READ_ONLY=true).
 
-Environment: DO_MCP_API_TOKEN, DO_MCP_MUTATION_TAGS (not needed with --read-only), DO_MCP_VPC_UUID, DO_MCP_ALLOW_USER_DATA, DO_MCP_READ_ONLY.
+Environment: DO_MCP_API_TOKEN, DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (neither needed with --read-only), DO_MCP_VPC_UUID, DO_MCP_ALLOW_USER_DATA, DO_MCP_READ_ONLY.
 `;
 
 let args;
@@ -42,7 +42,7 @@ if (config.readOnly) {
 const ctx = { api: new DoApi(token), config, readOnly: config.readOnly };
 
 const server = new Server(
-  { name: "mcp-digitalocean", version: "0.3.0" },
+  { name: "mcp-digitalocean", version: "0.4.0" },
   { capabilities: { tools: {} } }
 );
 

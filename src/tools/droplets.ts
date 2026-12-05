@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { path } from "../do-api.js";
 import { ToolError } from "../errors.js";
-import { assertCreateTags } from "../tag-guard.js";
+import { assertCreateAllowed } from "../policy.js";
 import { requireDroplet, requireImage } from "../guards.js";
 import * as s from "../schemas.js";
 import { defineTool } from "./types.js";
@@ -44,7 +44,7 @@ export const tools = [
   defineTool({
     name: "create_droplet",
     description:
-      "Create a new Droplet. Every tag in `tags` must be a permitted mutation tag (tags select firewalls and load balancers, so foreign tags are refused). " +
+      "Create a new Droplet. It needs at least one permitted tag, or (if the operator allows name prefixes) a name starting with a permitted prefix. Every tag in `tags` must be permitted: tags select firewalls and load balancers, so foreign tags are refused. " +
       "A numeric `image` (private snapshot/custom image) must itself carry a permitted tag; use a public slug otherwise. " +
       "The VPC is chosen by the server, not by the caller. `user_data` (cloud-init) is accepted unless the operator disabled it.",
     schema: z.strictObject({
@@ -52,7 +52,7 @@ export const tools = [
       region: s.regionSlug,
       size: s.sizeSlug,
       image: z.union([s.imageSlug, s.intId("Image ID (must carry a permitted tag)")]),
-      tags: s.tagList.describe("Tags to apply; every one must be a permitted mutation tag"),
+      tags: s.tagList.optional().describe("Tags to apply; every one must be a permitted mutation tag"),
       ssh_keys: z.array(z.union([s.intId("SSH key ID"), s.sshFingerprint])).max(10).optional().describe("Account SSH key IDs or fingerprints"),
       backups: z.boolean().optional(),
       ipv6: z.boolean().optional(),
@@ -60,7 +60,7 @@ export const tools = [
       user_data: z.string().max(65_536).optional().describe("Cloud-init user data (rejected only if the operator set DO_MCP_ALLOW_USER_DATA=false)"),
     }),
     async run(a, ctx) {
-      assertCreateTags(a.tags, ctx.config.mutationAllowedTags);
+      assertCreateAllowed(a, ctx.config);
       if (a.user_data !== undefined && !ctx.config.allowUserData) {
         throw new ToolError("user_data is disabled on this server (DO_MCP_ALLOW_USER_DATA=false)");
       }
@@ -70,7 +70,7 @@ export const tools = [
         region: a.region,
         size: a.size,
         image: a.image,
-        tags: a.tags,
+        ...(a.tags ? { tags: a.tags } : {}),
         ...(a.ssh_keys ? { ssh_keys: a.ssh_keys } : {}),
         ...(a.backups !== undefined ? { backups: a.backups } : {}),
         ...(a.ipv6 !== undefined ? { ipv6: a.ipv6 } : {}),

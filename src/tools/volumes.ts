@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { path } from "../do-api.js";
-import { assertCreateTags } from "../tag-guard.js";
+import { assertCreateAllowed } from "../policy.js";
 import { requireDroplet, requireSnapshot, requireVolume } from "../guards.js";
 import * as s from "../schemas.js";
 import { defineTool } from "./types.js";
@@ -52,25 +52,25 @@ export const tools = [
   defineTool({
     name: "create_volume",
     description:
-      "Create a block storage volume. Every tag in `tags` must be a permitted mutation tag. " +
+      "Create a block storage volume. It needs at least one permitted tag, or (if the operator allows name prefixes) a name starting with a permitted prefix. Every tag in `tags` must be permitted. " +
       "A `snapshot_id` (restore from snapshot) must itself carry a permitted tag.",
     schema: z.strictObject({
       name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "lowercase letters, digits and '-' only"),
       region: s.regionSlug,
       size_gigabytes: z.number().int().min(1).max(16_000).describe("Size in GiB"),
-      tags: s.tagList.describe("Every tag must be a permitted mutation tag"),
+      tags: s.tagList.optional().describe("Every tag must be a permitted mutation tag"),
       description: z.string().max(1000).optional(),
       filesystem_type: z.enum(["ext4", "xfs"]).optional(),
       snapshot_id: s.uuid("Volume snapshot to restore from (must carry a permitted tag)").optional(),
     }),
     async run(a, ctx) {
-      assertCreateTags(a.tags, ctx.config.mutationAllowedTags);
+      assertCreateAllowed(a, ctx.config);
       if (a.snapshot_id) await requireSnapshot(ctx, a.snapshot_id);
       return ctx.api.post("/volumes", {
         name: a.name,
         region: a.region,
         size_gigabytes: a.size_gigabytes,
-        tags: a.tags,
+        ...(a.tags ? { tags: a.tags } : {}),
         ...(a.description !== undefined ? { description: a.description } : {}),
         ...(a.filesystem_type ? { filesystem_type: a.filesystem_type } : {}),
         ...(a.snapshot_id ? { snapshot_id: a.snapshot_id } : {}),
