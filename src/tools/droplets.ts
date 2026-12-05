@@ -1,156 +1,97 @@
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { ok, err, type ToolContext, type ToolResult } from "./types.js";
-import { validateCreateTags, assertMutationAllowed } from "../tag-guard.js";
+import { z } from "zod";
+import { path } from "../do-api.js";
+import { ToolError } from "../errors.js";
+import { assertCreateTags } from "../tag-guard.js";
+import { requireDroplet, requireImage } from "../guards.js";
+import * as s from "../schemas.js";
+import { defineTool } from "./types.js";
 
-export const tools: Tool[] = [
-  {
-    name: "list_droplets",
-    description: "List all Droplets in the account",
-    inputSchema: {
-      type: "object",
-      properties: {
-        tag_name: { type: "string", description: "Filter by tag" },
-        page: { type: "integer", default: 1 },
-        per_page: { type: "integer", default: 50, maximum: 200 },
-      },
+const dropletId = s.intId("Droplet ID");
+const byId = z.strictObject({ id: dropletId });
+
+const GATE = "The Droplet must carry at least one permitted mutation tag.";
+
+function action(name: string, verb: string, type: string) {
+  return defineTool({
+    name,
+    description: `${verb} ${GATE}`,
+    schema: byId,
+    async run({ id }, ctx) {
+      await requireDroplet(ctx, id);
+      return ctx.api.post(path`/droplets/${id}/actions`, { type });
     },
-  },
-  {
+  });
+}
+
+export const tools = [
+  defineTool({
+    name: "list_droplets",
+    description: "List Droplets in the account",
+    schema: z.strictObject({ tag_name: s.tagName.optional().describe("Filter by tag"), ...s.paging }),
+    run: (a, ctx) =>
+      ctx.api.get("/droplets", { page: a.page, per_page: a.per_page, ...(a.tag_name ? { tag_name: a.tag_name } : {}) }),
+  }),
+
+  defineTool({
     name: "get_droplet",
     description: "Get details for a specific Droplet by ID",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "integer", description: "Droplet ID" },
-      },
-      required: ["id"],
-    },
-  },
-  {
+    schema: byId,
+    run: ({ id }, ctx) => ctx.api.get(path`/droplets/${id}`),
+  }),
+
+  defineTool({
     name: "create_droplet",
-    description: "Create a new Droplet. The tags array must include at least one permitted mutation tag.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "Droplet hostname" },
-        region: { type: "string", description: "Region slug, e.g. nyc3" },
-        size: { type: "string", description: "Size slug, e.g. s-1vcpu-1gb" },
-        image: { type: ["string", "integer"], description: "Image slug or ID" },
-        tags: { type: "array", items: { type: "string" }, description: "Tags — must include at least one permitted mutation tag" },
-        ssh_keys: { type: "array", items: { type: ["string", "integer"] }, description: "SSH key IDs or fingerprints" },
-        backups: { type: "boolean", default: false },
-        ipv6: { type: "boolean", default: false },
-        monitoring: { type: "boolean", default: false },
-        user_data: { type: "string", description: "Cloud-init user data" },
-        vpc_uuid: { type: "string", description: "VPC UUID to place the Droplet in" },
-      },
-      required: ["name", "region", "size", "image", "tags"],
+    description:
+      "Create a new Droplet. Every tag in `tags` must be a permitted mutation tag (tags select firewalls and load balancers, so foreign tags are refused). " +
+      "A numeric `image` (private snapshot/custom image) must itself carry a permitted tag; use a public slug otherwise. " +
+      "The VPC is chosen by the server, not by the caller. `user_data` is rejected unless the operator enabled it.",
+    schema: z.strictObject({
+      name: z.string().regex(/^[a-zA-Z0-9.-]{1,253}$/, "must be a valid hostname").describe("Droplet hostname"),
+      region: s.regionSlug,
+      size: s.sizeSlug,
+      image: z.union([s.imageSlug, s.intId("Image ID (must carry a permitted tag)")]),
+      tags: s.tagList.describe("Tags to apply; every one must be a permitted mutation tag"),
+      ssh_keys: z.array(z.union([s.intId("SSH key ID"), s.sshFingerprint])).max(10).optional().describe("Account SSH key IDs or fingerprints"),
+      backups: z.boolean().optional(),
+      ipv6: z.boolean().optional(),
+      monitoring: z.boolean().optional(),
+      user_data: z.string().max(65_536).optional().describe("Cloud-init user data; rejected unless DO_ALLOW_USER_DATA=true on the server"),
+    }),
+    async run(a, ctx) {
+      assertCreateTags(a.tags, ctx.config.mutationAllowedTags);
+      if (a.user_data !== undefined && !ctx.config.allowUserData) {
+        throw new ToolError("user_data is disabled on this server (the operator must set DO_ALLOW_USER_DATA=true)");
+      }
+      if (typeof a.image === "number") await requireImage(ctx, a.image);
+      return ctx.api.post("/droplets", {
+        name: a.name,
+        region: a.region,
+        size: a.size,
+        image: a.image,
+        tags: a.tags,
+        ...(a.ssh_keys ? { ssh_keys: a.ssh_keys } : {}),
+        ...(a.backups !== undefined ? { backups: a.backups } : {}),
+        ...(a.ipv6 !== undefined ? { ipv6: a.ipv6 } : {}),
+        ...(a.monitoring !== undefined ? { monitoring: a.monitoring } : {}),
+        ...(a.user_data !== undefined ? { user_data: a.user_data } : {}),
+        ...(ctx.config.vpcUuid ? { vpc_uuid: ctx.config.vpcUuid } : {}),
+      });
     },
-  },
-  {
+  }),
+
+  defineTool({
     name: "delete_droplet",
-    description: "Delete a Droplet. The Droplet must carry at least one permitted mutation tag.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "integer", description: "Droplet ID" },
-      },
-      required: ["id"],
+    description: `Delete a Droplet. ${GATE}`,
+    schema: byId,
+    async run({ id }, ctx) {
+      await requireDroplet(ctx, id);
+      await ctx.api.delete(path`/droplets/${id}`);
+      return { deleted: true, id };
     },
-  },
-  {
-    name: "reboot_droplet",
-    description: "Reboot a Droplet. The Droplet must carry at least one permitted mutation tag.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "integer", description: "Droplet ID" },
-      },
-      required: ["id"],
-    },
-  },
-  {
-    name: "power_on_droplet",
-    description: "Power on a Droplet. The Droplet must carry at least one permitted mutation tag.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "integer", description: "Droplet ID" },
-      },
-      required: ["id"],
-    },
-  },
-  {
-    name: "power_off_droplet",
-    description: "Power off a Droplet (hard shutdown). The Droplet must carry at least one permitted mutation tag.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "integer", description: "Droplet ID" },
-      },
-      required: ["id"],
-    },
-  },
-  {
-    name: "shutdown_droplet",
-    description: "Gracefully shut down a Droplet. The Droplet must carry at least one permitted mutation tag.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "integer", description: "Droplet ID" },
-      },
-      required: ["id"],
-    },
-  },
+  }),
+
+  action("reboot_droplet", "Reboot a Droplet.", "reboot"),
+  action("power_on_droplet", "Power on a Droplet.", "power_on"),
+  action("power_off_droplet", "Power off a Droplet (hard shutdown).", "power_off"),
+  action("shutdown_droplet", "Gracefully shut down a Droplet.", "shutdown"),
 ];
-
-type DropletResp = { droplet: { tags: string[] } };
-
-export async function handle(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult | null> {
-  try {
-    switch (name) {
-      case "list_droplets": {
-        const params: Record<string, string | number> = {
-          page: (args.page as number) ?? 1,
-          per_page: (args.per_page as number) ?? 50,
-        };
-        if (args.tag_name) params.tag_name = args.tag_name as string;
-        return ok(await ctx.api.get("/droplets", params));
-      }
-
-      case "get_droplet":
-        return ok(await ctx.api.get(`/droplets/${args.id}`));
-
-      case "create_droplet":
-        validateCreateTags(args.tags as string[], ctx.config.mutationAllowedTags);
-        return ok(await ctx.api.post("/droplets", args));
-
-      case "delete_droplet": {
-        const { droplet } = await ctx.api.get<DropletResp>(`/droplets/${args.id}`);
-        assertMutationAllowed(droplet.tags, ctx.config.mutationAllowedTags, `Droplet ${args.id}`);
-        await ctx.api.delete(`/droplets/${args.id}`);
-        return ok({ deleted: true, id: args.id });
-      }
-
-      case "reboot_droplet":
-      case "power_on_droplet":
-      case "power_off_droplet":
-      case "shutdown_droplet": {
-        const { droplet } = await ctx.api.get<DropletResp>(`/droplets/${args.id}`);
-        assertMutationAllowed(droplet.tags, ctx.config.mutationAllowedTags, `Droplet ${args.id}`);
-        const actionType = {
-          reboot_droplet: "reboot",
-          power_on_droplet: "power_on",
-          power_off_droplet: "power_off",
-          shutdown_droplet: "shutdown",
-        }[name]!;
-        return ok(await ctx.api.post(`/droplets/${args.id}/actions`, { type: actionType }));
-      }
-
-      default:
-        return null;
-    }
-  } catch (e) {
-    return err(String(e));
-  }
-}

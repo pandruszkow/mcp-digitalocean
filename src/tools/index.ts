@@ -1,45 +1,27 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { ToolContext, ToolResult } from "./types.js";
+import { err, type ToolContext, type ToolDef, type ToolResult } from "./types.js";
 
-import * as account from "./account.js";
-import * as droplets from "./droplets.js";
-import * as volumes from "./volumes.js";
-import * as snapshots from "./snapshots.js";
-import * as loadBalancers from "./load-balancers.js";
-import * as kubernetes from "./kubernetes.js";
-import * as databases from "./databases.js";
-import * as firewalls from "./firewalls.js";
-import * as domains from "./domains.js";
-import * as sshKeys from "./ssh-keys.js";
-import * as vpcs from "./vpcs.js";
-import * as reservedIps from "./reserved-ips.js";
-import * as projects from "./projects.js";
+import { tools as account } from "./account.js";
+import { tools as droplets } from "./droplets.js";
+import { tools as volumes } from "./volumes.js";
+import { tools as snapshots } from "./snapshots.js";
+import { tools as firewalls } from "./firewalls.js";
+import { tools as domains } from "./domains.js";
+import { tools as sshKeys } from "./ssh-keys.js";
+import { tools as reservedIps } from "./reserved-ips.js";
+import { tools as projects } from "./projects.js";
 
-const modules = [
-  account,
-  droplets,
-  volumes,
-  snapshots,
-  loadBalancers,
-  kubernetes,
-  databases,
-  firewalls,
-  domains,
-  sshKeys,
-  vpcs,
-  reservedIps,
-  projects,
-];
+const defs: ToolDef[] = [account, droplets, volumes, snapshots, firewalls, domains, sshKeys, reservedIps, projects].flat();
 
-export const allTools: Tool[] = modules.flatMap(m => m.tools);
+const byName = new Map<string, ToolDef>();
+for (const d of defs) {
+  if (byName.has(d.name)) throw new Error(`duplicate tool name: ${d.name}`);
+  byName.set(d.name, d);
+}
 
-export async function dispatch(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
-  for (const mod of modules) {
-    const result = await mod.handle(name, args, ctx);
-    if (result !== null) return result;
-  }
-  return {
-    content: [{ type: "text", text: `Unknown tool: ${name}` }],
-    isError: true,
-  };
+export const allTools: Tool[] = defs.map(d => ({ name: d.name, description: d.description, inputSchema: d.inputSchema }));
+
+export async function dispatch(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+  const def = byName.get(name);
+  return def ? def.call(args, ctx) : err(`Unknown tool: ${name}`);
 }

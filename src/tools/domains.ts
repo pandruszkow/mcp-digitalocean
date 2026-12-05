@@ -1,87 +1,38 @@
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { ok, err, type ToolContext, type ToolResult } from "./types.js";
+import { z } from "zod";
+import { path } from "../do-api.js";
+import * as s from "../schemas.js";
+import { defineTool } from "./types.js";
 
 // Domains and DNS records have no tag support in DO, so mutations are not exposed.
 
-export const tools: Tool[] = [
-  {
+export const tools = [
+  defineTool({
     name: "list_domains",
     description: "List all domains managed in the account",
-    inputSchema: {
-      type: "object",
-      properties: {
-        page: { type: "integer", default: 1 },
-        per_page: { type: "integer", default: 50, maximum: 200 },
-      },
-    },
-  },
-  {
+    schema: z.strictObject({ ...s.paging }),
+    run: (a, ctx) => ctx.api.get("/domains", { page: a.page, per_page: a.per_page }),
+  }),
+  defineTool({
     name: "get_domain",
     description: "Get details for a specific domain",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "Domain name, e.g. example.com" },
-      },
-      required: ["name"],
-    },
-  },
-  {
+    schema: z.strictObject({ name: s.hostname.describe("Domain name, e.g. example.com") }),
+    run: ({ name }, ctx) => ctx.api.get(path`/domains/${name}`),
+  }),
+  defineTool({
     name: "list_domain_records",
     description: "List DNS records for a domain",
-    inputSchema: {
-      type: "object",
-      properties: {
-        domain: { type: "string", description: "Domain name, e.g. example.com" },
-        type: { type: "string", description: "Filter by record type, e.g. A, AAAA, CNAME, MX, TXT" },
-        page: { type: "integer", default: 1 },
-        per_page: { type: "integer", default: 50, maximum: 200 },
-      },
-      required: ["domain"],
-    },
-  },
-  {
+    schema: z.strictObject({
+      domain: s.hostname.describe("Domain name, e.g. example.com"),
+      type: z.enum(["A", "AAAA", "CAA", "CNAME", "MX", "NS", "SOA", "SRV", "TXT"]).optional().describe("Filter by record type"),
+      ...s.paging,
+    }),
+    run: (a, ctx) =>
+      ctx.api.get(path`/domains/${a.domain}/records`, { page: a.page, per_page: a.per_page, ...(a.type ? { type: a.type } : {}) }),
+  }),
+  defineTool({
     name: "get_domain_record",
     description: "Get a specific DNS record",
-    inputSchema: {
-      type: "object",
-      properties: {
-        domain: { type: "string", description: "Domain name" },
-        record_id: { type: "integer", description: "DNS record ID" },
-      },
-      required: ["domain", "record_id"],
-    },
-  },
+    schema: z.strictObject({ domain: s.hostname.describe("Domain name"), record_id: s.intId("DNS record ID") }),
+    run: ({ domain, record_id }, ctx) => ctx.api.get(path`/domains/${domain}/records/${record_id}`),
+  }),
 ];
-
-export async function handle(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult | null> {
-  try {
-    switch (name) {
-      case "list_domains":
-        return ok(await ctx.api.get("/domains", {
-          page: (args.page as number) ?? 1,
-          per_page: (args.per_page as number) ?? 50,
-        }));
-
-      case "get_domain":
-        return ok(await ctx.api.get(`/domains/${args.name}`));
-
-      case "list_domain_records": {
-        const params: Record<string, string | number> = {
-          page: (args.page as number) ?? 1,
-          per_page: (args.per_page as number) ?? 50,
-        };
-        if (args.type) params.type = args.type as string;
-        return ok(await ctx.api.get(`/domains/${args.domain}/records`, params));
-      }
-
-      case "get_domain_record":
-        return ok(await ctx.api.get(`/domains/${args.domain}/records/${args.record_id}`));
-
-      default:
-        return null;
-    }
-  } catch (e) {
-    return err(String(e));
-  }
-}
