@@ -7,7 +7,7 @@ A full-access DigitalOcean token is too much to hand to an LLM. This server puts
 Databases, Kubernetes, load balancers and VPCs are not supported. Their API objects either hold credentials or can't be tagged, and I couldn't gate them reliably. Earlier versions had them; the git history shows why they went.
 
 ## Installation
-There isn't one. `npx` fetches the repo from GitHub, compiles it and runs it, so the MCP client config below is all you need. It wants Node 20 or newer (I've only tested 22) and `git` on your `PATH`.
+There isn't one. `npm exec` fetches the repo from GitHub, compiles it and runs it, so the MCP client config below is all you need. It wants Node 20 or newer (I've only tested 22) and `git` on your `PATH`.
 
 ## Configuration
 | Variable | Required | Description |
@@ -23,8 +23,8 @@ There isn't one. `npx` fetches the repo from GitHub, compiles it and runs it, so
 {
   "mcpServers": {
     "digitalocean": {
-      "command": "npx",
-      "args": ["-y", "git+https://github.com/pandruszkow/mcp-digitalocean.git"],
+      "command": "npm",
+      "args": ["exec", "-y", "--", "git+https://github.com/pandruszkow/mcp-digitalocean.git"],
       "env": {
         "DO_MCP_API_TOKEN": "dop_v1_...",
         "DO_MCP_MUTATION_TAGS": "ai-managed,sandbox",
@@ -35,7 +35,9 @@ There isn't one. `npx` fetches the repo from GitHub, compiles it and runs it, so
 }
 ```
 
-The first start is slow because it clones and compiles; `npx` caches the result. This runs whatever is on `main`, with your DigitalOcean token in its environment. To freeze it, pin a commit: `git+https://github.com/pandruszkow/mcp-digitalocean.git#<commit>`.
+The first start is slow because it clones and compiles; npm caches the result. This runs whatever is on `main`, with your DigitalOcean token in its environment. To freeze it, pin a commit: `git+https://github.com/pandruszkow/mcp-digitalocean.git#<commit>`.
+
+It's `npm exec` and not `npx` on purpose. On npm 9 and 10.0 (Debian packages 9.2), `npx` can't build a git package: it exits after a few seconds without printing anything, so your MCP client just reports the server closing. `npm exec` works on every npm I tried.
 
 Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
@@ -43,7 +45,7 @@ Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that st
 Read/write is the default. Pass `--read-only` and the server lists only the 20 read tools. The 13 that change something aren't just hidden: calling one anyway is refused before any request is made. `DO_MCP_MUTATION_TAGS` isn't needed in this mode.
 
 ```json
-"args": ["-y", "git+https://github.com/pandruszkow/mcp-digitalocean.git", "--read-only"]
+"args": ["exec", "-y", "--", "git+https://github.com/pandruszkow/mcp-digitalocean.git", "--read-only"]
 ```
 
 `DO_MCP_READ_ONLY=true` does the same, and `--read-only` wins over `DO_MCP_READ_ONLY=false`. The env var is parsed the way GitHub's MCP server parses its read-only switch: empty, `false`, `0`, `no`, `off`, `n` and `f` mean off, anything else means on, so a typo fails towards read-only. Unknown arguments are an error, so `--readonly` isn't silently ignored.
@@ -144,7 +146,7 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 - [ ] Anything other than Linux, Node 22 and the MCP SDK's own client. Not tried in Claude Desktop, Claude Code, Cursor, Windows or macOS. Node 20 is claimed in `package.json` and untested.
 - [ ] Real failures. Timeouts, oversized responses, redirects, 5xx and 429 from the server's own calls are only covered by mocks.
 - [ ] The default (read/write) mode of `npm run test:live`. I rewrote the harness in TypeScript after the live runs above, and against a real account I have only run its `--read-only` mode.
-- [ ] Starting through `npx` inside a real MCP client. From the real GitHub URL (at a branch ref, Linux, npm 10.9.9) it cloned, compiled and ran, and a handshake over stdio listed the right tools. Not tried in Claude Desktop, or with another npm.
+- [ ] Starting through `npm exec` inside a real MCP client. From the real GitHub URL it cloned, compiled and ran on npm 9.2.0 and 10.9.9 (Linux, Node 22), and a handshake over stdio listed the right tools. The `npx` form fails silently on npm 9.2.0, which is what a real Claude Desktop setup was running. I haven't seen the `npm exec` form work inside Claude Desktop, on a real Node 20, or with Debian's patched npm.
 - [ ] How real MCP clients treat `--read-only` and the `readOnlyHint` annotations. I only used the SDK's own client.
 
 ## Future improvements
