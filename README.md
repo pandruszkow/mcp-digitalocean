@@ -144,7 +144,7 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 - [ ] Anything other than Linux, Node 22 and the MCP SDK's own client. Not tried in Claude Desktop, Claude Code, Cursor, Windows or macOS. Node 20 is claimed in `package.json` and untested.
 - [ ] Real failures. Timeouts, oversized responses, redirects, 5xx and 429 from the server's own calls are only covered by mocks.
 - [ ] The default (read/write) mode of `npm run test:live`. I rewrote the harness in TypeScript after the live runs above, and against a real account I have only run its `--read-only` mode.
-- [ ] Starting through `npx` inside a real MCP client. I simulated it on Linux: `npx` from a git URL cloned, built and ran the server, and a full MCP handshake over stdio listed the right tools. Not tried in Claude Desktop, and not against the real GitHub URL until this is merged to `main`.
+- [ ] Starting through `npx` inside a real MCP client. From the real GitHub URL (at a branch ref, Linux, npm 10.9.9) it cloned, compiled and ran, and a handshake over stdio listed the right tools. Not tried in Claude Desktop, or with another npm.
 - [ ] How real MCP clients treat `--read-only` and the `readOnlyHint` annotations. I only used the SDK's own client.
 
 ## Future improvements
