@@ -1,11 +1,15 @@
 // Fetch-then-check helpers. A mutation may only proceed once EVERY resource it touches has been fetched and
-// found to be permitted (a permitted tag, or a name with a permitted prefix). Missing/unexpected response shapes fail closed.
+// found to be permitted (a permitted tag, or a name with a permitted prefix, and no protected tag). Missing or
+// unexpected response shapes fail closed.
 import { path } from "./do-api.js";
 import { ToolError } from "./errors.js";
-import { assertMayMutate, protectedTagOf } from "./policy.js";
+import { assertMayMutate, mutationVerdict, protectedTagOf } from "./policy.js";
+import { UUID_RE } from "./schemas.js";
 import type { ToolContext } from "./tools/types.js";
 
 type Tagged = { tags?: string[] | null; name?: unknown };
+export type Droplet = Tagged & { status?: unknown };
+export type Snapshot = Tagged & { resource_id?: unknown; resource_type?: unknown };
 
 function unwrap<T extends Tagged>(resp: unknown, key: string, desc: string): T {
   const inner = (resp as Record<string, unknown> | null | undefined)?.[key];
@@ -13,21 +17,53 @@ function unwrap<T extends Tagged>(resp: unknown, key: string, desc: string): T {
   return inner as T;
 }
 
-export async function requireDroplet(ctx: ToolContext, id: number): Promise<void> {
-  const resp = await ctx.api.get(path`/droplets/${id}`);
-  assertMayMutate(unwrap(resp, "droplet", `Droplet ${id}`), ctx.config, `Droplet ${id}`);
+export async function requireDroplet(ctx: ToolContext, id: number): Promise<Droplet> {
+  const droplet = unwrap<Droplet>(await ctx.api.get(path`/droplets/${id}`), "droplet", `Droplet ${id}`);
+  assertMayMutate(droplet, ctx.config, `Droplet ${id}`);
+  return droplet;
 }
 
 export async function requireVolume(ctx: ToolContext, id: string): Promise<{ region?: string }> {
-  const resp = await ctx.api.get(path`/volumes/${id}`);
-  const volume = unwrap<Tagged & { region?: { slug?: string } }>(resp, "volume", `Volume ${id}`);
+  const volume = unwrap<Tagged & { region?: { slug?: string } }>(await ctx.api.get(path`/volumes/${id}`), "volume", `Volume ${id}`);
   assertMayMutate(volume, ctx.config, `Volume ${id}`);
   return { region: typeof volume.region?.slug === "string" ? volume.region.slug : undefined };
 }
 
-export async function requireSnapshot(ctx: ToolContext, id: string): Promise<void> {
-  const resp = await ctx.api.get(path`/snapshots/${id}`);
-  assertMayMutate(unwrap(resp, "snapshot", `Snapshot ${id}`), ctx.config, `Snapshot ${id}`);
+/**
+ * Provenance. A snapshot holds a copy of the Droplet or volume it was taken from, so it is also yours while that
+ * source still exists and is permitted (and not protected). That is what makes snapshots usable without name
+ * prefixes. Once the source is gone, only the snapshot's own tag or name counts, which is what tag_snapshot is for.
+ */
+async function assertSnapshotPermitted(ctx: ToolContext, snap: Snapshot, desc: string): Promise<void> {
+  const own = mutationVerdict(snap, ctx.config, desc);
+  if (own.ok) return;
+  if (own.protectedBy !== undefined) throw new ToolError(own.reason);
+
+  const rid = String(snap.resource_id ?? "");
+  let source: { kind: string; apiPath: string } | undefined;
+  if (snap.resource_type === "droplet" && /^\d{1,20}$/.test(rid)) source = { kind: "Droplet", apiPath: path`/droplets/${rid}` };
+  if (snap.resource_type === "volume" && UUID_RE.test(rid)) source = { kind: "Volume", apiPath: path`/volumes/${rid}` };
+  if (!source) throw new ToolError(own.reason);
+
+  let resp: unknown;
+  try {
+    resp = await ctx.api.get(source.apiPath);
+  } catch (e) {
+    if (e instanceof ToolError && e.message.startsWith("DigitalOcean API error 404")) {
+      throw new ToolError(`${own.reason}. The ${source.kind.toLowerCase()} it was taken from (${rid}) no longer exists.`);
+    }
+    throw e;
+  }
+  const src = unwrap<Tagged>(resp, source.kind.toLowerCase(), `${source.kind} ${rid}`);
+  const v = mutationVerdict(src, ctx.config, `${source.kind} ${rid}`);
+  if (v.ok) return;
+  throw new ToolError(`${own.reason}. It was taken from ${source.kind} ${rid}, which ${v.protectedBy !== undefined ? `is protected by the tag "${v.protectedBy}"` : "isn't permitted either"}.`);
+}
+
+export async function requireSnapshot(ctx: ToolContext, id: string): Promise<Snapshot> {
+  const snap = unwrap<Snapshot>(await ctx.api.get(path`/snapshots/${id}`), "snapshot", `Snapshot ${id}`);
+  await assertSnapshotPermitted(ctx, snap, `Snapshot ${id}`);
+  return snap;
 }
 
 /**
@@ -51,7 +87,12 @@ export async function assertNoProtectedDropletsWithTag(ctx: ToolContext, tag: st
   throw new ToolError(`Mutation rejected: too many Droplets carry the tag "${tag}" to check them all for protected tags`);
 }
 
+/** A numeric image: permitted by its own tag or name, or, if it is a Droplet snapshot, by where it came from. */
 export async function requireImage(ctx: ToolContext, id: number): Promise<void> {
-  const resp = await ctx.api.get(path`/images/${id}`);
-  assertMayMutate(unwrap(resp, "image", `Image ${id}`), ctx.config, `Image ${id}`);
+  const image = unwrap<Tagged & { type?: unknown }>(await ctx.api.get(path`/images/${id}`), "image", `Image ${id}`);
+  const own = mutationVerdict(image, ctx.config, `Image ${id}`);
+  if (own.ok) return;
+  if (own.protectedBy !== undefined || image.type !== "snapshot") throw new ToolError(own.reason);
+  const snap = unwrap<Snapshot>(await ctx.api.get(path`/snapshots/${id}`), "snapshot", `Image ${id}`);
+  await assertSnapshotPermitted(ctx, snap, `Image ${id}`);
 }

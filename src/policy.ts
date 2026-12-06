@@ -23,13 +23,20 @@ const permitted = (r: Rules) =>
     ? `Permitted tags: ${r.mutationAllowedTags.join(", ") || "(none)"}. Permitted name prefixes: ${r.mutationAllowedNamePrefixes.join(", ")}`
     : `Permitted: ${r.mutationAllowedTags.join(", ")}`;
 
+export type Verdict = { ok: true } | { ok: false; protectedBy?: string; reason: string };
+
 /** Existing resource: not protected, and it carries a permitted tag or has a name starting with a permitted prefix. */
-export function assertMayMutate(resource: Named, rules: Rules, desc: string): void {
+export function mutationVerdict(resource: Named, rules: Rules, desc: string): Verdict {
   const prot = protectedTagOf(resource.tags, rules);
-  if (prot !== undefined) throw new ToolError(`Mutation rejected: ${desc} is protected by the tag "${prot}"`);
-  if (carriesPermittedTag(resource.tags, rules.mutationAllowedTags) || hasPermittedPrefix(resource.name, rules)) return;
+  if (prot !== undefined) return { ok: false, protectedBy: prot, reason: `Mutation rejected: ${desc} is protected by the tag "${prot}"` };
+  if (carriesPermittedTag(resource.tags, rules.mutationAllowedTags) || hasPermittedPrefix(resource.name, rules)) return { ok: true };
   const prefixes = rules.mutationAllowedNamePrefixes.length > 0 ? " and its name does not start with a permitted prefix" : "";
-  throw new ToolError(`Mutation rejected: ${desc} has no permitted tags${prefixes}. ${permitted(rules)}`);
+  return { ok: false, reason: `Mutation rejected: ${desc} has no permitted tags${prefixes}. ${permitted(rules)}` };
+}
+
+export function assertMayMutate(resource: Named, rules: Rules, desc: string): void {
+  const v = mutationVerdict(resource, rules, desc);
+  if (!v.ok) throw new ToolError(v.reason);
 }
 
 /**

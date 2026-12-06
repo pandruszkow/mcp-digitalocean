@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { path } from "../do-api.js";
 import { ToolError } from "../errors.js";
-import { assertCreateAllowed } from "../policy.js";
+import { assertAllPermitted, assertCreateAllowed } from "../policy.js";
 import { requireDroplet, requireSnapshot, requireVolume } from "../guards.js";
 import * as s from "../schemas.js";
 import { defineTool } from "./types.js";
@@ -97,12 +97,28 @@ export const tools = [
     name: "snapshot_volume",
     description:
       "Take a snapshot of a block storage volume. The volume must be permitted (a permitted tag or name prefix, and no protected tag). " +
-      "The snapshot needs a permitted tag or a name starting with a permitted prefix, and every tag in `tags` must be permitted.",
+      "The snapshot is yours for as long as this volume exists and is permitted; give it a permitted tag (or a prefixed name) to keep it after that. " +
+      "Every tag in `tags` must be permitted.",
     schema: z.strictObject({ id: volumeId, name: s.snapshotName, tags: s.tagList.optional().describe("Every tag must be a permitted mutation tag") }),
     async run(a, ctx) {
       await requireVolume(ctx, a.id);
-      assertCreateAllowed(a, ctx.config, "the new snapshot");
+      assertAllPermitted(a.tags ?? [], ctx.config.mutationAllowedTags, "the new snapshot");
       return ctx.api.post(path`/volumes/${a.id}/snapshots`, { name: a.name, ...(a.tags ? { tags: a.tags } : {}) });
+    },
+  }),
+
+  defineTool({
+    name: "resize_volume",
+    description:
+      "Grow a block storage volume to size_gigabytes. Volumes can only grow. The volume must be permitted, and the size must be within this server's limit " +
+      "(max_volume_gb in get_mutation_policy). Returns an action; the filesystem inside still has to be grown on the Droplet.",
+    schema: z.strictObject({ id: volumeId, size_gigabytes: z.number().int().min(1).max(16_000).describe("New size in GiB") }),
+    async run({ id, size_gigabytes }, ctx) {
+      const volume = await requireVolume(ctx, id);
+      if (ctx.config.maxVolumeGb !== undefined && size_gigabytes > ctx.config.maxVolumeGb) {
+        throw new ToolError(`Mutation rejected: ${size_gigabytes} GiB is over this server's limit of ${ctx.config.maxVolumeGb} GiB per volume`);
+      }
+      return ctx.api.post(path`/volumes/${id}/actions`, { type: "resize", size_gigabytes, ...(volume.region ? { region: volume.region } : {}) });
     },
   }),
 

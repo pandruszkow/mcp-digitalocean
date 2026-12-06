@@ -23,7 +23,25 @@ const DROPLETS: Record<number, [string, string[]]> = {
   3: ["mcp-worker", []], //                         permitted by name (when prefixes are configured)
   4: ["web2", ["ai-managed", "do-not-delete"]], //  permitted, but protected
   5: ["mcp-keep", ["do-not-delete"]], //            permitted by name, but protected
+  6: ["web-off", ["ai-managed"]], //                permitted, powered off
 };
+// Droplet snapshots have numeric IDs; their source is in resource_id.
+const SNAP_OURS = "4501"; //    taken from Droplet 1 (permitted)
+const SNAP_PROD = "4502"; //    taken from Droplet 2 (production)
+const SNAP_GONE = "4503"; //    taken from Droplet 999, deleted since
+const SNAP_PROTSRC = "4504"; // taken from Droplet 4 (protected, when protection is on)
+const SNAP_VOL = "77777777-7777-7777-7777-777777777777"; // taken from VOL1
+const SNAPSHOTS: Record<string, { name: string; tags: string[] | null; resource_id: string; resource_type: string }> = {
+  [SNAP_OURS]: { name: "nightly", tags: [], resource_id: "1", resource_type: "droplet" },
+  [SNAP_PROD]: { name: "nightly", tags: [], resource_id: "2", resource_type: "droplet" },
+  [SNAP_GONE]: { name: "old", tags: [], resource_id: "999", resource_type: "droplet" },
+  [SNAP_PROTSRC]: { name: "x", tags: [], resource_id: "4", resource_type: "droplet" },
+  [SNAP_VOL]: { name: "vs", tags: null, resource_id: VOL1, resource_type: "volume" },
+  "45": { name: "snap-of-web", tags: null, resource_id: "1", resource_type: "droplet" },
+  "46": { name: "snap-of-prod", tags: null, resource_id: "2", resource_type: "droplet" },
+};
+const EXISTING_TAGS = new Set(["ai-managed"]);
+const firstTagAttempt = new Set<string>();
 const FIREWALLS: Record<string, { name: string; tags: string[]; droplet_ids: number[] }> = {
   [FW(1)]: { name: "fw-ours", tags: ["ai-managed"], droplet_ids: [1] },
   [FW(2)]: { name: "mcp-fw", tags: ["prod"], droplet_ids: [] }, //   prefixed name, reaches production
@@ -32,22 +50,36 @@ const FIREWALLS: Record<string, { name: string; tags: string[]; droplet_ids: num
   [FW(5)]: { name: "fw-mixed", tags: [], droplet_ids: [1, 2] }, //   reaches one of ours and one production Droplet
   [FW(6)]: { name: "fw-one", tags: [], droplet_ids: [1] }, //        one Droplet, plain name
 };
-const IMAGES: Record<number, [string, string[] | null]> = { 42: ["mcp-golden", null], 43: ["prod-golden", null], 44: ["x", ["ai-managed", "do-not-delete"]] };
+const IMAGES: Record<number, [string, string[] | null, string?]> = {
+  42: ["mcp-golden", null],
+  43: ["prod-golden", null],
+  44: ["x", ["ai-managed", "do-not-delete"]],
+  45: ["snap-of-web", null, "snapshot"], //  a Droplet snapshot of ours, by image ID
+  46: ["snap-of-prod", null, "snapshot"], // a Droplet snapshot of production
+};
 
 let failTagsPost = false;
 const router: Router = (m, p) => {
   let x: RegExpExecArray | null;
-  if (m === "GET" && (x = /^\/v2\/droplets\/(\d+)$/.exec(p)) && DROPLETS[+x[1]!]) return { json: { droplet: { id: +x[1]!, name: DROPLETS[+x[1]!]![0], tags: DROPLETS[+x[1]!]![1] } } };
+  if (m === "GET" && (x = /^\/v2\/droplets\/(\d+)$/.exec(p)) && DROPLETS[+x[1]!]) return { json: { droplet: { id: +x[1]!, name: DROPLETS[+x[1]!]![0], tags: DROPLETS[+x[1]!]![1], status: +x[1]! === 6 ? "off" : "active" } } };
+  if (m === "GET" && /^\/v2\/droplets\/\d+$/.test(p)) return { status: 404, json: { id: "not_found", message: "The resource you were accessing could not be found." } };
+  if (m === "GET" && (x = /^\/v2\/snapshots\/([0-9a-f-]+)$/.exec(p)) && SNAPSHOTS[x[1]!]) return { json: { snapshot: { id: x[1], ...SNAPSHOTS[x[1]!] } } };
   if (m === "GET" && p.startsWith("/v2/droplets?tag_name=ai-managed")) return { json: { droplets: [{ id: 1, tags: ["ai-managed"] }, { id: 4, tags: ["ai-managed", "do-not-delete"] }] } };
   if (m === "GET" && p.startsWith("/v2/droplets?tag_name=")) return { json: { droplets: [] } };
   if (m === "GET" && (x = /^\/v2\/firewalls\/([0-9a-f-]{36})$/.exec(p)) && FIREWALLS[x[1]!]) return { json: { firewall: { id: x[1], ...FIREWALLS[x[1]!] } } };
   if (m === "GET" && p === `/v2/volumes/${VOL1}`) return { json: { volume: { name: "data", tags: ["ai-managed"], region: { slug: "nyc3" } } } };
   if (m === "GET" && p === `/v2/volumes/${VOL2}`) return { json: { volume: { name: "prod-data", tags: ["prod"], region: { slug: "nyc3" } } } };
   if (m === "GET" && p === `/v2/snapshots/${SNAP}`) return { json: { snapshot: { name: "keep", tags: ["ai-managed", "do-not-delete"] } } };
-  if (m === "GET" && (x = /^\/v2\/images\/(\d+)$/.exec(p)) && IMAGES[+x[1]!]) return { json: { image: { name: IMAGES[+x[1]!]![0], tags: IMAGES[+x[1]!]![1] } } };
+  if (m === "GET" && (x = /^\/v2\/images\/(\d+)$/.exec(p)) && IMAGES[+x[1]!]) return { json: { image: { name: IMAGES[+x[1]!]![0], tags: IMAGES[+x[1]!]![1], type: IMAGES[+x[1]!]![2] ?? "custom" } } };
   if (m === "GET" && p === "/v2/actions/7") return { json: { action: { id: 7, status: "completed", type: "snapshot" } } };
   if (m === "GET") return { json: { ok: true } };
   if (m === "POST" && /\/tags$/.test(p) && failTagsPost) return { status: 500, json: { id: "server_error", message: "boom" } };
+  if (m === "POST" && (x = /^\/v2\/tags\/([^/]+)\/resources$/.exec(p))) {
+    // A tag that doesn't exist yet answers 404 the first time, as DigitalOcean does; the tool must create it and retry.
+    if (!EXISTING_TAGS.has(x[1]!) && !firstTagAttempt.has(x[1]!)) return firstTagAttempt.add(x[1]!), { status: 404, json: { id: "not_found", message: "tag not found" } };
+    return { status: 204 };
+  }
+  if (m === "POST" && p === "/v2/tags") return { status: 201, json: { tag: {} } };
   if (m === "POST" && /\/(actions)$/.test(p)) return { status: 201, json: { action: { id: 7, status: "in-progress" } } };
   if (m === "POST" && /\/snapshots$/.test(p)) return { status: 201, json: { snapshot: { id: "s" } } };
   if (m === "POST" && /^\/v2\/firewalls\/[^/]+\/(rules|droplets|tags)$/.test(p)) return { status: 204 };
@@ -56,7 +88,7 @@ const router: Router = (m, p) => {
 };
 const muts = () => t!.mutations().map(c => `${c.method} ${c.path}`);
 
-describe("firewalls: everything a firewall reaches, before and after a change, must be permitted", () => {
+describe("firewalls: no change may alter the rules of a Droplet that isn't permitted", () => {
   test("add_firewall_rules on a firewall that only reaches our Droplets", async () => {
     t = setup(router, BOTH);
     assert.equal((await t.call("add_firewall_rules", { id: FW(1), inbound_rules: [rule] })).isError, undefined);
@@ -89,14 +121,14 @@ describe("firewalls: everything a firewall reaches, before and after a change, m
     assert.deepEqual(t.mutations()[0]!.body, { inbound_rules: [rule] });
     assert.match(text(await t.call("remove_firewall_rules", { id: FW(2), inbound_rules: [rule] })), /not permitted/);
   });
-  test("add_firewall_targets: new Droplets and tags must be permitted, and the firewall must already be ours", async () => {
+  test("add_firewall_targets: only what is being added has to be permitted", async () => {
     t = setup(router, BOTH);
-    assert.equal((await t.call("add_firewall_targets", { id: FW(1), droplet_ids: [3] })).isError, undefined); // permitted by name
     assert.match(text(await t.call("add_firewall_targets", { id: FW(1), droplet_ids: [2] })), /Droplet 2 has no permitted tags/);
     assert.match(text(await t.call("add_firewall_targets", { id: FW(1), tags: ["prod"] })), /not permitted: \[prod\]/);
-    assert.match(text(await t.call("add_firewall_targets", { id: FW(4), droplet_ids: [1] })), /cannot be verified/); // empty, owner unknown
-    assert.match(text(await t.call("add_firewall_targets", { id: FW(2), droplet_ids: [1] })), /not permitted: \[prod\]/); // already reaches production
-    assert.deepEqual(muts(), [`POST /v2/firewalls/${FW(1)}/droplets`]);
+    assert.equal(t.mutations().length, 0);
+    // Our Droplet may join any firewall, even one that also covers production: the other targets keep exactly the rules they had.
+    for (const fw of [FW(1), FW(2), FW(4), FW(5)]) assert.equal((await t.call("add_firewall_targets", { id: fw, droplet_ids: [3] })).isError, undefined, fw);
+    assert.deepEqual(muts(), [FW(1), FW(2), FW(4), FW(5)].map(f => `POST /v2/firewalls/${f}/droplets`));
   });
   test("add_firewall_targets: an empty prefixed firewall can be attached to our Droplets", async () => {
     t = setup(router, BOTH);
@@ -114,12 +146,11 @@ describe("firewalls: everything a firewall reaches, before and after a change, m
       failTagsPost = false;
     }
   });
-  test("remove_firewall_targets: removing the last target of a plain-named firewall is refused (it would become nobody's)", async () => {
+  test("remove_firewall_targets: our Droplet can leave any firewall, a mixed one or one it was the last target of", async () => {
     t = setup(router, BOTH);
-    assert.match(text(await t.call("remove_firewall_targets", { id: FW(6), droplet_ids: [1] })), /after this change selects no Droplets/);
-    assert.equal(t.mutations().length, 0);
-    assert.equal((await t.call("remove_firewall_targets", { id: FW(1), droplet_ids: [1] })).isError, undefined); // the tag selector remains
-    assert.deepEqual(muts(), [`DELETE /v2/firewalls/${FW(1)}/droplets`]);
+    assert.equal((await t.call("remove_firewall_targets", { id: FW(5), droplet_ids: [1] })).isError, undefined); // production keeps its rules
+    assert.equal((await t.call("remove_firewall_targets", { id: FW(6), droplet_ids: [1] })).isError, undefined); // last target
+    assert.deepEqual(muts(), [`DELETE /v2/firewalls/${FW(5)}/droplets`, `DELETE /v2/firewalls/${FW(6)}/droplets`]);
     assert.deepEqual(t.mutations()[0]!.body, { droplet_ids: [1] });
   });
   test("remove_firewall_targets: even removing the production Droplet from a mixed firewall is refused (it changes production's exposure)", async () => {
@@ -158,13 +189,10 @@ describe("snapshots: the source must be permitted, so nothing can be copied out 
     assert.deepEqual(muts(), ["POST /v2/droplets/1/actions"]);
     assert.deepEqual(t.mutations()[0]!.body, { type: "snapshot", name: "mcp-before-upgrade" });
   });
-  test("snapshot_droplet: the name must carry a permitted prefix, because the snapshot can't be tagged", async () => {
-    t = setup(router, BOTH);
-    assert.match(text(await t.call("snapshot_droplet", { id: 1, name: "before-upgrade" })), /must start with a permitted prefix: mcp-/);
-    t.restore();
+  test("snapshot_droplet: any name, even with no prefixes configured: the snapshot is ours through its Droplet", async () => {
     t = setup(router, TAGS);
-    assert.match(text(await t.call("snapshot_droplet", { id: 1, name: "mcp-x" })), /this server has none/);
-    assert.equal(t.mutations().length, 0);
+    assert.equal((await t.call("snapshot_droplet", { id: 1, name: "before-upgrade" })).isError, undefined);
+    assert.deepEqual(t.mutations()[0]!.body, { type: "snapshot", name: "before-upgrade" });
   });
   test("snapshot_droplet: a production Droplet can't be snapshotted, whatever the snapshot is called", async () => {
     t = setup(router, BOTH);
@@ -175,14 +203,11 @@ describe("snapshots: the source must be permitted, so nothing can be copied out 
     assert.match(text(await t.call("snapshot_droplet", { id: 5, name: "mcp-x" })), /Droplet 5 is protected by the tag "do-not-delete"/);
     assert.equal(t.mutations().length, 0);
   });
-  test("snapshot_volume: source permitted, and the snapshot needs a permitted tag or a prefixed name", async () => {
+  test("snapshot_volume: the volume must be permitted and every tag permitted; the snapshot is ours through its volume", async () => {
     t = setup(router, BOTH);
     assert.equal((await t.call("snapshot_volume", { id: VOL1, name: "nightly", tags: ["ai-managed"] })).isError, undefined);
-    assert.equal((await t.call("snapshot_volume", { id: VOL1, name: "mcp-nightly" })).isError, undefined);
-    assert.deepEqual(muts(), [`POST /v2/volumes/${VOL1}/snapshots`, `POST /v2/volumes/${VOL1}/snapshots`]);
-    assert.deepEqual(t.mutations()[0]!.body, { name: "nightly", tags: ["ai-managed"] });
-    assert.deepEqual(t.mutations()[1]!.body, { name: "mcp-nightly" });
-    assert.match(text(await t.call("snapshot_volume", { id: VOL1, name: "nightly" })), /at least one permitted tag/);
+    assert.equal((await t.call("snapshot_volume", { id: VOL1, name: "nightly" })).isError, undefined);
+    assert.deepEqual(t.mutations().map(c => c.body), [{ name: "nightly", tags: ["ai-managed"] }, { name: "nightly" }]);
     assert.match(text(await t.call("snapshot_volume", { id: VOL1, name: "mcp-n", tags: ["prod"] })), /not permitted: \[prod\]/);
     assert.match(text(await t.call("snapshot_volume", { id: VOL2, name: "mcp-copy", tags: ["ai-managed"] })), /Volume .* has no permitted tags/);
     assert.equal(t.mutations().length, 2);
@@ -294,6 +319,72 @@ describe("read tools for the new flows", () => {
       "/v2/images?page=1&per_page=50",
     ]);
     assert.match(text(await t.call("list_images", { type: "backup" })), /Invalid arguments/);
+  });
+});
+
+describe("snapshot provenance: a snapshot is ours while the Droplet or volume it came from is", () => {
+  test("delete_snapshot follows the source", async () => {
+    t = setup(router, TAGS);
+    assert.equal((await t.call("delete_snapshot", { id: SNAP_OURS })).isError, undefined);
+    assert.equal((await t.call("delete_snapshot", { id: SNAP_VOL })).isError, undefined);
+    assert.match(text(await t.call("delete_snapshot", { id: SNAP_PROD })), /Snapshot 4502 has no permitted tags.*It was taken from Droplet 2, which isn't permitted either/);
+    assert.match(text(await t.call("delete_snapshot", { id: SNAP_GONE })), /The droplet it was taken from \(999\) no longer exists/);
+    assert.deepEqual(muts(), [`DELETE /v2/snapshots/${SNAP_OURS}`, `DELETE /v2/snapshots/${SNAP_VOL}`]);
+  });
+  test("a protected source blocks it, and so does the snapshot's own protected tag", async () => {
+    t = setup(router, PROT);
+    assert.match(text(await t.call("delete_snapshot", { id: SNAP_PROTSRC })), /taken from Droplet 4, which is protected by the tag "do-not-delete"/);
+    assert.match(text(await t.call("delete_snapshot", { id: SNAP })), /Snapshot .* is protected/);
+    assert.equal(t.mutations().length, 0);
+  });
+  test("building from a Droplet snapshot by image ID follows provenance too", async () => {
+    t = setup(router, TAGS);
+    assert.equal((await t.call("rebuild_droplet", { id: 1, image: 45 })).isError, undefined);
+    assert.match(text(await t.call("rebuild_droplet", { id: 1, image: 46 })), /Image 46 has no permitted tags.*taken from Droplet 2/);
+    assert.match(text(await t.call("create_droplet", { name: "x", region: "nyc3", size: "s-1vcpu-1gb", image: 46, tags: ["ai-managed"] })), /taken from Droplet 2/);
+    assert.match(text(await t.call("rebuild_droplet", { id: 1, image: 43 })), /Image 43 has no permitted tags\. Permitted: ai-managed$/); // not a snapshot: no provenance to follow
+    assert.equal(t.mutations().length, 1);
+  });
+  test("create_volume from a snapshot of our volume", async () => {
+    t = setup(router, TAGS);
+    assert.equal((await t.call("create_volume", { name: "v", region: "nyc3", size_gigabytes: 1, tags: ["ai-managed"], snapshot_id: SNAP_VOL })).isError, undefined);
+  });
+  test("tag_snapshot keeps a snapshot ours after its source goes, and creates a missing tag first", async () => {
+    t = setup(router, { DO_MCP_MUTATION_TAGS: "ai-managed,keep-me" });
+    assert.equal((await t.call("tag_snapshot", { id: SNAP_OURS, tags: ["ai-managed"] })).isError, undefined);
+    assert.equal((await t.call("tag_snapshot", { id: SNAP_VOL, tags: ["keep-me"] })).isError, undefined);
+    assert.deepEqual(muts(), ["POST /v2/tags/ai-managed/resources", "POST /v2/tags/keep-me/resources", "POST /v2/tags", "POST /v2/tags/keep-me/resources"]);
+    assert.deepEqual(t.mutations()[0]!.body, { resources: [{ resource_id: SNAP_OURS, resource_type: "image" }] });
+    assert.deepEqual(t.mutations()[1]!.body, { resources: [{ resource_id: SNAP_VOL, resource_type: "volume_snapshot" }] });
+    assert.deepEqual(t.mutations()[2]!.body, { name: "keep-me" });
+    assert.match(text(await t.call("tag_snapshot", { id: SNAP_OURS, tags: ["prod"] })), /not permitted: \[prod\]/);
+    assert.match(text(await t.call("tag_snapshot", { id: SNAP_PROD, tags: ["ai-managed"] })), /taken from Droplet 2/);
+    assert.equal(t.mutations().length, 4);
+  });
+});
+
+describe("resize, under the cost ceilings", () => {
+  test("resize_droplet: permitted Droplet, allowed size, powered off; otherwise it says what to do", async () => {
+    t = setup(router, { ...TAGS, DO_MCP_ALLOWED_SIZES: "s-1vcpu-1gb,s-2vcpu-2gb" });
+    assert.match(text(await t.call("resize_droplet", { id: 1, size: "s-2vcpu-2gb" })), /Droplet 1 is active, and DigitalOcean only resizes a powered-off Droplet\. Shut it down/);
+    assert.match(text(await t.call("resize_droplet", { id: 6, size: "gpu-h100x8-640gb" })), /size gpu-h100x8-640gb is not allowed here/);
+    assert.match(text(await t.call("resize_droplet", { id: 2, size: "s-2vcpu-2gb" })), /Droplet 2 has no permitted tags/);
+    assert.equal(t.mutations().length, 0);
+    assert.equal((await t.call("resize_droplet", { id: 6, size: "s-2vcpu-2gb" })).isError, undefined);
+    assert.equal((await t.call("resize_droplet", { id: 6, size: "s-2vcpu-2gb", disk: true })).isError, undefined);
+    assert.deepEqual(t.mutations().map(c => c.body), [{ type: "resize", size: "s-2vcpu-2gb", disk: false }, { type: "resize", size: "s-2vcpu-2gb", disk: true }]);
+  });
+  test("resize_volume: within the cap, region taken from the volume", async () => {
+    t = setup(router, { ...TAGS, DO_MCP_MAX_VOLUME_GB: "100" });
+    assert.match(text(await t.call("resize_volume", { id: VOL1, size_gigabytes: 200 })), /over this server's limit of 100 GiB/);
+    assert.match(text(await t.call("resize_volume", { id: VOL2, size_gigabytes: 50 })), /has no permitted tags/);
+    assert.equal((await t.call("resize_volume", { id: VOL1, size_gigabytes: 50 })).isError, undefined);
+    assert.deepEqual(muts(), [`POST /v2/volumes/${VOL1}/actions`]);
+    assert.deepEqual(t.mutations()[0]!.body, { type: "resize", size_gigabytes: 50, region: "nyc3" });
+  });
+  test("the README's all-zero VPC placeholder is refused at startup", () => {
+    assert.throws(() => loadConfig({ ...TAGS, DO_MCP_VPC_UUID: "00000000-0000-0000-0000-000000000000" }), /placeholder/);
+    assert.equal(loadConfig({ ...TAGS, DO_MCP_VPC_UUID: "11111111-2222-3333-4444-555555555555" }).vpcUuid, "11111111-2222-3333-4444-555555555555");
   });
 });
 

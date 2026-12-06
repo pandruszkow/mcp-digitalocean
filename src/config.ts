@@ -85,6 +85,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
   const vpcUuid = env.DO_MCP_VPC_UUID?.trim() || undefined;
   if (vpcUuid !== undefined && !UUID_RE.test(vpcUuid)) throw new Error("DO_MCP_VPC_UUID must be a UUID");
+  if (vpcUuid === "00000000-0000-0000-0000-000000000000") {
+    throw new Error("DO_MCP_VPC_UUID is still the README's all-zero placeholder. Put your VPC's UUID there, or remove the variable.");
+  }
 
   return { mutationAllowedTags, mutationAllowedNamePrefixes, protectedTags, allowedSizes, maxVolumeGb, vpcUuid, allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true), readOnly };
 }

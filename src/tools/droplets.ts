@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { path } from "../do-api.js";
 import { ToolError } from "../errors.js";
-import { assertCreateAllowed, hasPermittedPrefix } from "../policy.js";
+import { assertCreateAllowed } from "../policy.js";
 import { requireDroplet, requireImage } from "../guards.js";
 import * as s from "../schemas.js";
 import { defineTool } from "./types.js";
@@ -98,18 +98,12 @@ export const tools = [
   defineTool({
     name: "snapshot_droplet",
     description:
-      `Take a snapshot of a Droplet. ${GATE} DigitalOcean can't tag a Droplet snapshot when it is made, so the snapshot's name must start with a ` +
-      "permitted name prefix; that is what lets you delete it or build from it later. Returns an action; poll it with get_action.",
+      `Take a snapshot of a Droplet. ${GATE} The snapshot is yours for as long as this Droplet exists and is permitted. ` +
+      "To keep it after deleting the Droplet, give it a name with a permitted prefix, or tag it with tag_snapshot once it has finished. " +
+      "Returns an action; poll it with get_action.",
     schema: z.strictObject({ id: dropletId, name: s.snapshotName }),
     async run({ id, name }, ctx) {
       await requireDroplet(ctx, id);
-      if (!hasPermittedPrefix(name, ctx.config)) {
-        throw new ToolError(
-          ctx.config.mutationAllowedNamePrefixes.length === 0
-            ? "Mutation rejected: a Droplet snapshot can't be tagged when it is made, so it needs a name with a permitted prefix, and this server has none (DO_MCP_MUTATION_NAME_PREFIXES)"
-            : `Mutation rejected: a Droplet snapshot can't be tagged when it is made, so its name must start with a permitted prefix: ${ctx.config.mutationAllowedNamePrefixes.join(", ")}`,
-        );
-      }
       return ctx.api.post(path`/droplets/${id}/actions`, { type: "snapshot", name });
     },
   }),
@@ -125,6 +119,28 @@ export const tools = [
       await requireDroplet(ctx, id);
       if (typeof image === "number") await requireImage(ctx, image);
       return ctx.api.post(path`/droplets/${id}/actions`, { type: "rebuild", image });
+    },
+  }),
+
+  defineTool({
+    name: "resize_droplet",
+    description:
+      `Change a Droplet's size (CPU and memory). ${GATE} The new size must be one this server allows (see get_mutation_policy and list_sizes). ` +
+      "DigitalOcean only resizes a powered-off Droplet: shut it down first and wait for that action with get_action. " +
+      "disk: true also grows the disk, which is permanent: a disk can never shrink, so you could not resize down again afterwards. Returns an action.",
+    schema: z.strictObject({ id: dropletId, size: s.sizeSlug, disk: z.boolean().optional().describe("Also grow the disk (permanent). Default false.") }),
+    async run({ id, size, disk }, ctx) {
+      const droplet = await requireDroplet(ctx, id);
+      if (ctx.config.allowedSizes.length > 0 && !ctx.config.allowedSizes.includes(size)) {
+        throw new ToolError(`Mutation rejected: size ${size} is not allowed here. Allowed sizes: ${ctx.config.allowedSizes.join(", ")}`);
+      }
+      if (droplet.status !== "off") {
+        throw new ToolError(
+          `Droplet ${id} is ${typeof droplet.status === "string" ? droplet.status : "not off"}, and DigitalOcean only resizes a powered-off Droplet. ` +
+            "Shut it down with shutdown_droplet (or power_off_droplet), wait for that action to complete with get_action, then resize.",
+        );
+      }
+      return ctx.api.post(path`/droplets/${id}/actions`, { type: "resize", size, disk: disk ?? false });
     },
   }),
 
