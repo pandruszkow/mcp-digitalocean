@@ -12,6 +12,12 @@ export const regionSlug = z.string().regex(/^[a-z0-9]{2,10}$/, "must be a region
 export const sizeSlug = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "must be a size slug").describe("Size slug, e.g. s-1vcpu-1gb");
 export const imageSlug = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/, "must be an image slug").describe("Public image slug, e.g. ubuntu-24-04-x64");
 
+/** Snapshot names: free text in DigitalOcean, kept to letters, digits, space, '.', '_' and '-' here. */
+export const snapshotName = z
+  .string()
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,253}[A-Za-z0-9._-])?$/, "letters, digits, spaces, '.', '_' and '-'; must start with a letter or digit and not end with a space")
+  .describe("Name for the new snapshot");
+
 export const tagName = z.string().regex(/^[A-Za-z0-9:_-]{1,255}$/, "tag names may only contain letters, digits, ':', '_' and '-'");
 const unique = (a: readonly unknown[]) => new Set(a).size === a.length;
 export const tagList = z.array(tagName).min(1).max(20).refine(unique, "tags must not repeat");

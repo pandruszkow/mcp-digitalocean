@@ -14,14 +14,14 @@ const READS = allTools.filter(x => /^(list|get)_/.test(x.name)).map(x => x.name)
 const WRITES = allTools.filter(x => !/^(list|get)_/.test(x.name)).map(x => x.name);
 
 describe("tool annotations and filtering", () => {
-  test("21 reads and 13 writes, and readOnlyHint matches the name", () => {
-    assert.equal(READS.length, 21);
-    assert.equal(WRITES.length, 13);
+  test("25 reads and 20 writes, and readOnlyHint matches the name", () => {
+    assert.equal(READS.length, 25);
+    assert.equal(WRITES.length, 20);
     for (const tool of allTools) assert.equal(tool.annotations?.readOnlyHint, READS.includes(tool.name), tool.name);
   });
   test("read-only lists exactly the reads; normal mode lists everything", () => {
     assert.deepEqual(toolsFor(true).map(x => x.name).sort(), [...READS].sort());
-    assert.equal(toolsFor(false).length, 34);
+    assert.equal(toolsFor(false).length, 45);
   });
 });
 
@@ -39,7 +39,17 @@ describe("read-only mode refuses every write tool before anything happens", () =
     delete_snapshot: { id: UUID },
     create_firewall: { name: "fw", inbound_rules: [{ protocol: "tcp", ports: "22", sources: { addresses: ["1.2.3.4"] } }], tags: ["ai-managed"] },
     delete_firewall: { id: UUID },
+    add_firewall_rules: { id: UUID, inbound_rules: [{ protocol: "tcp", ports: "443", sources: { addresses: ["0.0.0.0/0"] } }] },
+    remove_firewall_rules: { id: UUID, inbound_rules: [{ protocol: "tcp", ports: "443", sources: { addresses: ["0.0.0.0/0"] } }] },
+    add_firewall_targets: { id: UUID, tags: ["ai-managed"] },
+    remove_firewall_targets: { id: UUID, tags: ["ai-managed"] },
+    snapshot_volume: { id: UUID, name: "snap", tags: ["ai-managed"] },
+    snapshot_droplet: { id: 1, name: "snap" }, // no prefixes configured here, so this one is refused by policy, not by read-only mode
+    rebuild_droplet: { id: 1, image: "ubuntu-24-04-x64" },
   };
+  test("every write tool has arguments in this table, so the next test really exercises it", () => {
+    assert.deepEqual(Object.keys(validArgs).sort(), [...WRITES].sort());
+  });
   for (const tool of WRITES) {
     test(`${tool}`, async () => {
       t = setup(goodRouter, { DO_MCP_READ_ONLY: "true" });
@@ -92,7 +102,7 @@ describe("CLI over stdio", () => {
   }
   test("default is read/write", async () => {
     const { tools, call } = await listTools([]);
-    assert.equal(tools.length, 34);
+    assert.equal(tools.length, 45);
     assert.match(call.content[0]!.text, /Invalid arguments/); // reached validation, i.e. the tool exists
   });
   test("--read-only hides the write tools and refuses calls to them", async () => {
@@ -104,10 +114,10 @@ describe("CLI over stdio", () => {
   });
   test("DO_MCP_READ_ONLY=true is the same as --read-only, and needs no DO_MCP_MUTATION_TAGS", async () => {
     const { tools } = await listTools([], { DO_MCP_READ_ONLY: "true", DO_MCP_MUTATION_TAGS: "" });
-    assert.equal(tools.length, 21);
+    assert.equal(tools.length, 25);
   });
   test("--read-only wins over DO_MCP_READ_ONLY=false", async () => {
-    assert.equal((await listTools(["--read-only"], { DO_MCP_READ_ONLY: "false" })).tools.length, 21);
+    assert.equal((await listTools(["--read-only"], { DO_MCP_READ_ONLY: "false" })).tools.length, 25);
   });
   const run = (args: string[], extra: Record<string, string> = {}) =>
     new Promise<{ code: number | null; stderr: string }>(resolve => {

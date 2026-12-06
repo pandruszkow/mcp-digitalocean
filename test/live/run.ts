@@ -13,7 +13,7 @@ const IMAGE = process.env.LIVE_IMAGE ?? "ubuntu-24-04-x64";
 const PERMITTED = "mcpdo-livetest"; // the tag the server under test is allowed to mutate
 const FOREIGN = "mcpdo-prod"; //      stands in for "production": a tag the server is NOT configured with
 const READONLY = process.argv.includes("--read-only");
-const WRITE_TOOLS = ["create_droplet", "delete_droplet", "reboot_droplet", "power_on_droplet", "power_off_droplet", "shutdown_droplet", "create_volume", "delete_volume", "attach_volume", "detach_volume", "delete_snapshot", "create_firewall", "delete_firewall"];
+const WRITE_TOOLS = ["create_droplet", "delete_droplet", "reboot_droplet", "power_on_droplet", "power_off_droplet", "shutdown_droplet", "snapshot_droplet", "rebuild_droplet", "create_volume", "delete_volume", "attach_volume", "detach_volume", "snapshot_volume", "delete_snapshot", "create_firewall", "delete_firewall", "add_firewall_rules", "remove_firewall_rules", "add_firewall_targets", "remove_firewall_targets"];
 const DENIED = /\b403\b|not authorized|Forbidden/i;
 const passedGate = (r: CallResult) => !/Mutation rejected|Invalid arguments|Internal error/.test(r.text);
 
@@ -34,7 +34,7 @@ try {
   const names = await srv.tools();
   check("tool list has none of the removed modules", names.length > 0 && !names.some(n => /database|kubernetes|load_balancer|vpc/.test(n)), `${names.length} tools`);
   x = await call("get_mutation_policy");
-  check("get_mutation_policy reports the configured tag and read-only state", !x.isError && JSON.stringify(x.json?.mutation_tags) === JSON.stringify([PERMITTED]) && x.json?.read_only === READONLY, x.text.replace(/\s+/g, " "));
+  check("get_mutation_policy reports the configured tag and read-only state", !x.isError && JSON.stringify(x.json?.mutation_tags) === JSON.stringify([PERMITTED]) && x.json?.read_only === READONLY && Array.isArray(x.json?.protected_tags), x.text.replace(/\s+/g, " "));
   for (const [tool, args] of [["get_account", {}], ["list_droplets", {}], ["list_volumes", {}], ["list_snapshots", {}], ["list_domains", {}], ["list_ssh_keys", {}], ["list_projects", {}], ["get_project", { id: "default" }], ["list_project_resources", { id: "default" }], ["list_firewalls", {}], ["list_reserved_ips", {}]] as const) {
     x = await call(tool, args);
     if (x.isError && DENIED.test(x.text)) skip(`read: ${tool}`, "token lacks the scope; DO's 403 was passed through cleanly");
@@ -68,7 +68,7 @@ try {
   }
 
   if (READONLY) {
-    check("--read-only: only read tools are listed", names.length === 21 && names.every(n => /^(list|get)_/.test(n)), `${names.length} tools`);
+    check("--read-only: only read tools are listed", names.length === 25 && names.every(n => /^(list|get)_/.test(n)), `${names.length} tools`);
     for (const tool of WRITE_TOOLS) check(`--read-only: ${tool} is refused`, (x = await call(tool, {})).isError && /not available in read-only mode/.test(x.text), x.text);
     for (const what of ["tagged creates, lifecycle, volumes, snapshots, firewalls, deletes", "gate refusals (they need the write tools)"]) skip(what, "--read-only");
   } else {

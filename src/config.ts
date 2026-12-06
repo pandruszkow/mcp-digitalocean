@@ -3,6 +3,12 @@ export interface Config {
   mutationAllowedTags: string[];
   /** Names starting with one of these count as permitted too, for resources that can't be tagged from the web console. */
   mutationAllowedNamePrefixes: string[];
+  /** Resources carrying one of these tags are never changed, whatever else matches. Deny wins over allow. */
+  protectedTags: string[];
+  /** If non-empty, create_droplet only accepts these size slugs. Empty means any size. */
+  allowedSizes: string[];
+  /** If set, the largest volume create_volume will make, in GiB. */
+  maxVolumeGb?: number;
   /** If set, every created Droplet is placed in this VPC; the model cannot choose one. */
   vpcUuid?: string;
   /** Whether create_droplet may pass cloud-init `user_data`. Default true; set DO_MCP_ALLOW_USER_DATA=false to forbid it. */
@@ -15,6 +21,7 @@ const TAG_RE = /^[A-Za-z0-9:_-]{1,255}$/;
 /** 3 to 63 characters, so a one-letter slip cannot match most of an account. */
 const PREFIX_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,62}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SIZE_RE = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 
 /**
  * "Relaxed" boolean, as GitHub's MCP server parses its read-only switch: empty, false, 0, no, off, n and f are
@@ -58,8 +65,26 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error("DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES is required (comma-separated lists), unless read-only");
   }
 
+  const protectedTags = list(env.DO_MCP_PROTECTED_TAGS);
+  for (const t of protectedTags) {
+    if (!TAG_RE.test(t)) throw new Error(`DO_MCP_PROTECTED_TAGS: invalid tag "${t}" (letters, digits, ':', '_' and '-' only)`);
+    if (mutationAllowedTags.includes(t)) throw new Error(`"${t}" is in both DO_MCP_MUTATION_TAGS and DO_MCP_PROTECTED_TAGS; a tag can't be both`);
+  }
+
+  const allowedSizes = list(env.DO_MCP_ALLOWED_SIZES);
+  for (const z of allowedSizes) {
+    if (!SIZE_RE.test(z)) throw new Error(`DO_MCP_ALLOWED_SIZES: invalid size slug "${z}"`);
+  }
+
+  let maxVolumeGb: number | undefined;
+  const rawMax = env.DO_MCP_MAX_VOLUME_GB?.trim();
+  if (rawMax) {
+    if (!/^\d{1,5}$/.test(rawMax) || +rawMax < 1 || +rawMax > 16_000) throw new Error("DO_MCP_MAX_VOLUME_GB must be a whole number of GiB from 1 to 16000");
+    maxVolumeGb = +rawMax;
+  }
+
   const vpcUuid = env.DO_MCP_VPC_UUID?.trim() || undefined;
   if (vpcUuid !== undefined && !UUID_RE.test(vpcUuid)) throw new Error("DO_MCP_VPC_UUID must be a UUID");
 
-  return { mutationAllowedTags, mutationAllowedNamePrefixes, vpcUuid, allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true), readOnly };
+  return { mutationAllowedTags, mutationAllowedNamePrefixes, protectedTags, allowedSizes, maxVolumeGb, vpcUuid, allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true), readOnly };
 }

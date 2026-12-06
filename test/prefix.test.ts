@@ -217,8 +217,13 @@ describe("firewalls are gated on what they select, never on their own name", () 
     assert.match(text(await t.call("delete_firewall", { id: FW(3) })), /Droplet 3 has no permitted tags/);
     assert.equal(t.mutations().length, 1);
   });
-  test("delete: a prefixed name does not rescue a firewall that selects nothing", async () => {
+  test("delete: a firewall that applies to nothing is yours by its prefixed name (it reaches no Droplet)", async () => {
     t = setup(router, BOTH);
+    assert.equal((await t.call("delete_firewall", { id: FW(4) })).isError, undefined);
+    assert.deepEqual(t.mutations().map(c => `${c.method} ${c.path}`), [`DELETE /v2/firewalls/${FW(4)}`]);
+  });
+  test("delete: ...but not without prefixes configured", async () => {
+    t = setup(router, TAGS);
     assert.match(text(await t.call("delete_firewall", { id: FW(4) })), /cannot be verified/);
     assert.equal(t.mutations().length, 0);
   });
@@ -229,24 +234,24 @@ describe("get_mutation_policy", () => {
     t = setup(router, { DO_MCP_MUTATION_TAGS: "ai-managed, sandbox", DO_MCP_MUTATION_NAME_PREFIXES: "MCP-,AI.Dev." });
     const r = await t.call("get_mutation_policy", {});
     assert.equal(r.isError, undefined);
-    assert.deepEqual(JSON.parse(text(r)), { mutation_tags: ["ai-managed", "sandbox"], mutation_name_prefixes: ["MCP-", "AI.Dev."], read_only: false });
+    assert.deepEqual(JSON.parse(text(r)), { mutation_tags: ["ai-managed", "sandbox"], mutation_name_prefixes: ["MCP-", "AI.Dev."], protected_tags: [], allowed_droplet_sizes: null, max_volume_gb: null, user_data_allowed: true, read_only: false });
     assert.equal(t.calls.length, 0);
   });
   test("an unconfigured list is an empty list, not missing", async () => {
     t = setup(router, { DO_MCP_MUTATION_TAGS: "", DO_MCP_MUTATION_NAME_PREFIXES: "mcp-" });
-    assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), { mutation_tags: [], mutation_name_prefixes: ["mcp-"], read_only: false });
+    assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), { mutation_tags: [], mutation_name_prefixes: ["mcp-"], protected_tags: [], allowed_droplet_sizes: null, max_volume_gb: null, user_data_allowed: true, read_only: false });
     t.restore();
     t = setup(router, TAGS);
-    assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), { mutation_tags: ["ai-managed"], mutation_name_prefixes: [], read_only: false });
+    assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), { mutation_tags: ["ai-managed"], mutation_name_prefixes: [], protected_tags: [], allowed_droplet_sizes: null, max_volume_gb: null, user_data_allowed: true, read_only: false });
   });
   test("still available in read-only mode, and says so", async () => {
     t = setup(router, { DO_MCP_READ_ONLY: "true", DO_MCP_MUTATION_TAGS: "" }); // read-only, nothing configured
     const r = await t.call("get_mutation_policy", {});
     assert.equal(r.isError, undefined);
-    assert.deepEqual(JSON.parse(text(r)), { mutation_tags: [], mutation_name_prefixes: [], read_only: true });
+    assert.deepEqual(JSON.parse(text(r)), { mutation_tags: [], mutation_name_prefixes: [], protected_tags: [], allowed_droplet_sizes: null, max_volume_gb: null, user_data_allowed: true, read_only: true });
     t.restore();
     t = setup(router, { ...BOTH, DO_MCP_READ_ONLY: "true" }); // read-only, but the lists are still reported
-    assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), { mutation_tags: ["ai-managed"], mutation_name_prefixes: ["mcp-"], read_only: true });
+    assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), { mutation_tags: ["ai-managed"], mutation_name_prefixes: ["mcp-"], protected_tags: [], allowed_droplet_sizes: null, max_volume_gb: null, user_data_allowed: true, read_only: true });
   });
   test("takes no arguments", async () => {
     t = setup(router, BOTH);

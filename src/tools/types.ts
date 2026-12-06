@@ -29,6 +29,25 @@ const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "t
 export const ok = (data: unknown): ToolResult => text(JSON.stringify(data, null, 2));
 export const err = (message: string): ToolResult => text(message, true);
 
+/**
+ * One stderr line per attempted change, for the operator (MCP clients keep a server's stderr in their logs). Only
+ * identifying fields of VALIDATED arguments are logged, JSON-quoted so a value can't forge a line; never user_data,
+ * rules or anything else in the body.
+ */
+const AUDIT_KEYS = ["id", "droplet_id", "name", "image", "snapshot_id", "size"] as const;
+function auditTarget(args: unknown): string {
+  if (!args || typeof args !== "object") return "";
+  const parts: string[] = [];
+  for (const k of AUDIT_KEYS) {
+    const v = (args as Record<string, unknown>)[k];
+    if (typeof v === "number" || typeof v === "string") parts.push(`${k}=${JSON.stringify(v)}`);
+  }
+  return parts.length > 0 ? " " + parts.join(" ") : "";
+}
+function audit(tool: string, target: string, outcome: string): void {
+  console.error(`mcp-digitalocean: audit ${new Date().toISOString()} ${tool}${target} -> ${outcome.replace(/\s+/g, " ").slice(0, 300)}`);
+}
+
 function describeIssues(error: z.ZodError): string {
   return error.issues.map(i => `${i.path.join(".") || "(arguments)"}: ${i.message}`).join("; ");
 }
@@ -51,14 +70,28 @@ export function defineTool<S extends z.ZodObject>(spec: {
     readOnly: spec.readOnly ?? false,
     inputSchema: inputSchema as Tool["inputSchema"],
     async call(rawArgs, ctx) {
+      const write = !(spec.readOnly ?? false);
       // The one choke point: whatever route a call takes, a write tool never runs in read-only mode.
-      if (ctx.readOnly && !(spec.readOnly ?? false)) return err(`Unknown tool: ${spec.name} (not available in read-only mode)`);
+      if (ctx.readOnly && write) {
+        audit(spec.name, "", "refused: read-only mode");
+        return err(`Unknown tool: ${spec.name} (not available in read-only mode)`);
+      }
       const parsed = spec.schema.safeParse(rawArgs ?? {});
-      if (!parsed.success) return err(`Invalid arguments: ${describeIssues(parsed.error)}`);
+      if (!parsed.success) {
+        if (write) audit(spec.name, "", "rejected: invalid arguments");
+        return err(`Invalid arguments: ${describeIssues(parsed.error)}`);
+      }
+      const target = write ? auditTarget(parsed.data) : "";
       try {
-        return ok(await spec.run(parsed.data, ctx));
+        const result = await spec.run(parsed.data, ctx);
+        if (write) audit(spec.name, target, "ok");
+        return ok(result);
       } catch (e) {
-        if (e instanceof ToolError) return err(e.message);
+        if (e instanceof ToolError) {
+          if (write) audit(spec.name, target, (e.message.startsWith("Mutation rejected") ? "refused: " : "failed: ") + e.message);
+          return err(e.message);
+        }
+        if (write) audit(spec.name, target, "internal error");
         console.error(`[${spec.name}] internal error:`, e); // stderr only; never shown to the model
         return err("Internal error (details are in the server log)");
       }

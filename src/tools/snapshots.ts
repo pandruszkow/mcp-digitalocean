@@ -31,7 +31,7 @@ export const tools = [
 
   defineTool({
     name: "delete_snapshot",
-    description: "Delete a snapshot. The snapshot must carry at least one permitted mutation tag.",
+    description: "Delete a snapshot. The snapshot must be permitted (a permitted tag or name prefix, and no protected tag).",
     schema: byId,
     async run({ id }, ctx) {
       await requireSnapshot(ctx, id);
