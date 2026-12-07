@@ -3,26 +3,40 @@ import type { Config } from "./config.js";
 
 // Pure policy helpers. Tags and name prefixes are two independent allow-lists, and a resource is "permitted" if EITHER
 // matches. Tags: exact, case-sensitive string comparison. Name prefixes: case-insensitive (ASCII), anchored at the
-// start, for things that can't be tagged from the web console.
+// start, for things that can't be tagged from the web console. A protected tag beats both: deny wins over allow.
 
-type Rules = Pick<Config, "mutationAllowedTags" | "mutationAllowedNamePrefixes">;
+type Rules = Pick<Config, "mutationAllowedTags" | "mutationAllowedNamePrefixes" | "protectedTags">;
 type Named = { tags?: readonly string[] | null; name?: unknown };
 
 /** ASCII-only lowercasing: prefixes are ASCII, and this keeps Unicode case-folding quirks out of the comparison. */
 const lower = (s: string) => s.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));
-const hasPrefix = (name: unknown, prefixes: readonly string[]) => typeof name === "string" && prefixes.some(p => lower(name).startsWith(lower(p)));
+export const hasPermittedPrefix = (name: unknown, rules: Pick<Config, "mutationAllowedNamePrefixes">) =>
+  typeof name === "string" && rules.mutationAllowedNamePrefixes.some(p => lower(name).startsWith(lower(p)));
 const carriesPermittedTag = (tags: Named["tags"], allowed: readonly string[]) => Array.isArray(tags) && tags.some(t => allowed.includes(t));
+
+/** The first protected tag a resource carries, if any. */
+export const protectedTagOf = (tags: Named["tags"], rules: Pick<Config, "protectedTags">) =>
+  Array.isArray(tags) ? tags.find(t => rules.protectedTags.includes(t)) : undefined;
 
 const permitted = (r: Rules) =>
   r.mutationAllowedNamePrefixes.length > 0
     ? `Permitted tags: ${r.mutationAllowedTags.join(", ") || "(none)"}. Permitted name prefixes: ${r.mutationAllowedNamePrefixes.join(", ")}`
     : `Permitted: ${r.mutationAllowedTags.join(", ")}`;
 
-/** Existing resource: it must carry a permitted tag, or have a name starting with a permitted prefix. */
-export function assertMayMutate(resource: Named, rules: Rules, desc: string): void {
-  if (carriesPermittedTag(resource.tags, rules.mutationAllowedTags) || hasPrefix(resource.name, rules.mutationAllowedNamePrefixes)) return;
+export type Verdict = { ok: true } | { ok: false; protectedBy?: string; reason: string };
+
+/** Existing resource: not protected, and it carries a permitted tag or has a name starting with a permitted prefix. */
+export function mutationVerdict(resource: Named, rules: Rules, desc: string): Verdict {
+  const prot = protectedTagOf(resource.tags, rules);
+  if (prot !== undefined) return { ok: false, protectedBy: prot, reason: `Mutation rejected: ${desc} is protected by the tag "${prot}"` };
+  if (carriesPermittedTag(resource.tags, rules.mutationAllowedTags) || hasPermittedPrefix(resource.name, rules)) return { ok: true };
   const prefixes = rules.mutationAllowedNamePrefixes.length > 0 ? " and its name does not start with a permitted prefix" : "";
-  throw new ToolError(`Mutation rejected: ${desc} has no permitted tags${prefixes}. ${permitted(rules)}`);
+  return { ok: false, reason: `Mutation rejected: ${desc} has no permitted tags${prefixes}. ${permitted(rules)}` };
+}
+
+export function assertMayMutate(resource: Named, rules: Rules, desc: string): void {
+  const v = mutationVerdict(resource, rules, desc);
+  if (!v.ok) throw new ToolError(v.reason);
 }
 
 /**
@@ -44,7 +58,7 @@ export function assertAllPermitted(tags: readonly string[], allowed: readonly st
 export function assertCreateAllowed(req: { name?: string; tags?: readonly string[] }, rules: Rules, what = "the new resource"): void {
   const tags = req.tags ?? [];
   assertAllPermitted(tags, rules.mutationAllowedTags, what);
-  if (tags.length === 0 && !hasPrefix(req.name, rules.mutationAllowedNamePrefixes)) {
+  if (tags.length === 0 && !hasPermittedPrefix(req.name, rules)) {
     const orName = rules.mutationAllowedNamePrefixes.length > 0 ? " or a name starting with a permitted prefix" : "";
     throw new ToolError(`Mutation rejected: resource must be created with at least one permitted tag${orName}. ${permitted(rules)}`);
   }

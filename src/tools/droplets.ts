@@ -9,7 +9,7 @@ import { defineTool } from "./types.js";
 const dropletId = s.intId("Droplet ID");
 const byId = z.strictObject({ id: dropletId });
 
-const GATE = "The Droplet must carry at least one permitted mutation tag.";
+const GATE = "The Droplet must carry a permitted tag or have a permitted name prefix, and must not carry a protected tag.";
 
 function action(name: string, verb: string, type: string) {
   return defineTool({
@@ -45,13 +45,13 @@ export const tools = [
     name: "create_droplet",
     description:
       "Create a new Droplet. It needs at least one permitted tag, or (if the operator allows name prefixes) a name starting with a permitted prefix. Every tag in `tags` must be permitted: tags select firewalls and load balancers, so foreign tags are refused. " +
-      "A numeric `image` (private snapshot/custom image) must itself carry a permitted tag; use a public slug otherwise. " +
+      "A numeric `image` (a snapshot or custom image) must itself be permitted; use a public slug otherwise. " +
       "The VPC is chosen by the server, not by the caller. `user_data` (cloud-init) is accepted unless the operator disabled it.",
     schema: z.strictObject({
       name: z.string().regex(/^[a-zA-Z0-9.-]{1,253}$/, "must be a valid hostname").describe("Droplet hostname"),
       region: s.regionSlug,
       size: s.sizeSlug,
-      image: z.union([s.imageSlug, s.intId("Image ID (must carry a permitted tag)")]),
+      image: z.union([s.imageSlug, s.intId("Image or snapshot ID (must be permitted)")]),
       tags: s.tagList.optional().describe("Tags to apply; every one must be a permitted mutation tag"),
       ssh_keys: z.array(z.union([s.intId("SSH key ID"), s.sshFingerprint])).max(10).optional().describe("Account SSH key IDs or fingerprints"),
       backups: z.boolean().optional(),
@@ -61,6 +61,9 @@ export const tools = [
     }),
     async run(a, ctx) {
       assertCreateAllowed(a, ctx.config);
+      if (ctx.config.allowedSizes.length > 0 && !ctx.config.allowedSizes.includes(a.size)) {
+        throw new ToolError(`Mutation rejected: size ${a.size} is not allowed here. Allowed sizes: ${ctx.config.allowedSizes.join(", ")}`);
+      }
       if (a.user_data !== undefined && !ctx.config.allowUserData) {
         throw new ToolError("user_data is disabled on this server (DO_MCP_ALLOW_USER_DATA=false)");
       }
@@ -89,6 +92,55 @@ export const tools = [
       await requireDroplet(ctx, id);
       await ctx.api.delete(path`/droplets/${id}`);
       return { deleted: true, id };
+    },
+  }),
+
+  defineTool({
+    name: "snapshot_droplet",
+    description:
+      `Take a snapshot of a Droplet. ${GATE} The snapshot is yours for as long as this Droplet exists and is permitted. ` +
+      "To keep it after deleting the Droplet, give it a name with a permitted prefix, or tag it with tag_snapshot once it has finished. " +
+      "Returns an action; poll it with get_action.",
+    schema: z.strictObject({ id: dropletId, name: s.snapshotName }),
+    async run({ id, name }, ctx) {
+      await requireDroplet(ctx, id);
+      return ctx.api.post(path`/droplets/${id}/actions`, { type: "snapshot", name });
+    },
+  }),
+
+  defineTool({
+    name: "rebuild_droplet",
+    description:
+      `Rebuild a Droplet from an image or snapshot: this ERASES the Droplet's disk and replaces it with the image. ${GATE} ` +
+      "A numeric `image` (a snapshot or custom image) must itself be permitted, so a snapshot of something outside the sandbox can't be restored into it. " +
+      "Returns an action; poll it with get_action.",
+    schema: z.strictObject({ id: dropletId, image: z.union([s.imageSlug, s.intId("Image or snapshot ID (must be permitted)")]) }),
+    async run({ id, image }, ctx) {
+      await requireDroplet(ctx, id);
+      if (typeof image === "number") await requireImage(ctx, image);
+      return ctx.api.post(path`/droplets/${id}/actions`, { type: "rebuild", image });
+    },
+  }),
+
+  defineTool({
+    name: "resize_droplet",
+    description:
+      `Change a Droplet's size (CPU and memory). ${GATE} The new size must be one this server allows (see get_mutation_policy and list_sizes). ` +
+      "DigitalOcean only resizes a powered-off Droplet: shut it down first and wait for that action with get_action. " +
+      "disk: true also grows the disk, which is permanent: a disk can never shrink, so you could not resize down again afterwards. Returns an action.",
+    schema: z.strictObject({ id: dropletId, size: s.sizeSlug, disk: z.boolean().optional().describe("Also grow the disk (permanent). Default false.") }),
+    async run({ id, size, disk }, ctx) {
+      const droplet = await requireDroplet(ctx, id);
+      if (ctx.config.allowedSizes.length > 0 && !ctx.config.allowedSizes.includes(size)) {
+        throw new ToolError(`Mutation rejected: size ${size} is not allowed here. Allowed sizes: ${ctx.config.allowedSizes.join(", ")}`);
+      }
+      if (droplet.status !== "off") {
+        throw new ToolError(
+          `Droplet ${id} is ${typeof droplet.status === "string" ? droplet.status : "not off"}, and DigitalOcean only resizes a powered-off Droplet. ` +
+            "Shut it down with shutdown_droplet (or power_off_droplet), wait for that action to complete with get_action, then resize.",
+        );
+      }
+      return ctx.api.post(path`/droplets/${id}/actions`, { type: "resize", size, disk: disk ?? false });
     },
   }),
 

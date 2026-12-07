@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./stdout-guard.js"; // must stay first: keeps stdout for JSON-RPC only
 import { parseArgs } from "node:util";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -11,7 +12,8 @@ const USAGE = `Usage: mcp-digitalocean [--read-only]
 
   --read-only   Do not list or run any tool that changes anything (same as DO_MCP_READ_ONLY=true).
 
-Environment: DO_MCP_API_TOKEN, DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (neither needed with --read-only), DO_MCP_VPC_UUID, DO_MCP_ALLOW_USER_DATA, DO_MCP_READ_ONLY.
+Environment: DO_MCP_API_TOKEN, DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (neither needed with --read-only),
+DO_MCP_PROTECTED_TAGS, DO_MCP_ALLOWED_SIZES, DO_MCP_MAX_VOLUME_GB, DO_MCP_VPC_UUID, DO_MCP_ALLOW_USER_DATA, DO_MCP_READ_ONLY.
 `;
 
 let args;
@@ -42,9 +44,13 @@ if (config.readOnly) {
 const ctx = { api: new DoApi(token), config, readOnly: config.readOnly };
 
 const server = new Server(
-  { name: "mcp-digitalocean", version: "0.4.0" },
+  { name: "mcp-digitalocean", version: "0.5.0" },
   { capabilities: { tools: {} } }
 );
+
+// Transport and protocol errors (unreadable stdin, malformed JSON) would otherwise vanish without a trace. A parse
+// error's message can quote the input, so keep it to one short line.
+server.onerror = error => console.error(`mcp-digitalocean: protocol error: ${error.message.replace(/\s+/g, " ").slice(0, 120)}`);
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolsFor(ctx.readOnly) }));
 

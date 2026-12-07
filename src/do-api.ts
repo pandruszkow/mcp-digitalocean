@@ -37,8 +37,9 @@ export class DoApi {
     return this.request<T>("POST", apiPath, undefined, body);
   }
 
-  async delete(apiPath: string): Promise<void> {
-    await this.request<void>("DELETE", apiPath);
+  /** Some DELETEs carry a JSON body (removing rules, Droplets or tags from a firewall). */
+  async delete(apiPath: string, body?: unknown): Promise<void> {
+    await this.request<void>("DELETE", apiPath, undefined, body);
   }
 
   /** The final URL must be exactly origin + /v2 + the path we built. Anything the URL parser would normalise is refused. */
