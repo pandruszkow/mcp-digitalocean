@@ -289,6 +289,7 @@ describe("cost ceilings", () => {
     assert.deepEqual(JSON.parse(text(await t.call("get_mutation_policy", {}))), {
       mutation_tags: ["ai-managed"],
       mutation_name_prefixes: ["mcp-"],
+      dns_domains: [],
       protected_tags: ["do-not-delete"],
       allowed_droplet_sizes: ["s-1vcpu-1gb"],
       max_volume_gb: 50,

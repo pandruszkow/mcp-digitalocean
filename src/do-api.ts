@@ -37,6 +37,10 @@ export class DoApi {
     return this.request<T>("POST", apiPath, undefined, body);
   }
 
+  patch<T>(apiPath: string, body: unknown): Promise<T> {
+    return this.request<T>("PATCH", apiPath, undefined, body);
+  }
+
   /** Some DELETEs carry a JSON body (removing rules, Droplets or tags from a firewall). */
   async delete(apiPath: string, body?: unknown): Promise<void> {
     await this.request<void>("DELETE", apiPath, undefined, body);

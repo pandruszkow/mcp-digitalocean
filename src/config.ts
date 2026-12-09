@@ -9,6 +9,8 @@ export interface Config {
   allowedSizes: string[];
   /** If set, the largest volume create_volume will make, in GiB. */
   maxVolumeGb?: number;
+  /** Domains (DNS zones) whose records may be changed. Lowercase; matched exactly, case-insensitively. */
+  dnsDomains: string[];
   /** If set, every created Droplet is placed in this VPC; the model cannot choose one. */
   vpcUuid?: string;
   /** Whether create_droplet may pass cloud-init `user_data`. Default true; set DO_MCP_ALLOW_USER_DATA=false to forbid it. */
@@ -22,6 +24,7 @@ const TAG_RE = /^[A-Za-z0-9:_-]{1,255}$/;
 const PREFIX_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,62}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SIZE_RE = /^[a-z0-9][a-z0-9.-]{0,63}$/;
+const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$/;
 
 /**
  * "Relaxed" boolean, as GitHub's MCP server parses its read-only switch: empty, false, 0, no, off, n and f are
@@ -61,8 +64,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   for (const p of mutationAllowedNamePrefixes) {
     if (!PREFIX_RE.test(p)) throw new Error(`DO_MCP_MUTATION_NAME_PREFIXES: invalid prefix "${p}" (3 to 63 characters: letters, digits, '.', '_' and '-', starting with a letter or digit)`);
   }
-  if (mutationAllowedTags.length === 0 && mutationAllowedNamePrefixes.length === 0 && !readOnly) {
-    throw new Error("DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES is required (comma-separated lists), unless read-only");
+  const dnsDomains = [...new Set(list(env.DO_MCP_DNS_DOMAINS).map(d => d.toLowerCase().replace(/\.$/, "")))];
+  for (const d of dnsDomains) {
+    if (!DOMAIN_RE.test(d)) throw new Error(`DO_MCP_DNS_DOMAINS: invalid domain "${d}"`);
+  }
+  if (mutationAllowedTags.length === 0 && mutationAllowedNamePrefixes.length === 0 && dnsDomains.length === 0 && !readOnly) {
+    throw new Error("DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (or DO_MCP_DNS_DOMAINS) is required (comma-separated lists), unless read-only");
   }
 
   const protectedTags = list(env.DO_MCP_PROTECTED_TAGS);
@@ -89,5 +96,5 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error("DO_MCP_VPC_UUID is still the README's all-zero placeholder. Put your VPC's UUID there, or remove the variable.");
   }
 
-  return { mutationAllowedTags, mutationAllowedNamePrefixes, protectedTags, allowedSizes, maxVolumeGb, vpcUuid, allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true), readOnly };
+  return { mutationAllowedTags, mutationAllowedNamePrefixes, dnsDomains, protectedTags, allowedSizes, maxVolumeGb, vpcUuid, allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true), readOnly };
 }
