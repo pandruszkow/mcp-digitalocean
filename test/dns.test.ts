@@ -103,7 +103,7 @@ describe("DNS: only allowlisted domains", () => {
   test("list_domain_records can filter by type and fully qualified name", async () => {
     t = setup(router, DNS);
     await t.call("list_domain_records", { domain: "example.com", type: "A", name: "www.example.com" });
-    assert.equal(t.calls[0]!.path, "/v2/domains/example.com/records?page=1&per_page=50&type=A&name=www.example.com");
+    assert.equal(t.calls[0]!.path, "/v2/domains/example.com/records?type=A&name=www.example.com&page=1&per_page=50");
   });
   test("get_mutation_policy lists the DNS domains", async () => {
     t = setup(router, DNS);

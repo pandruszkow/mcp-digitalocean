@@ -51,44 +51,37 @@ export function parseToken(raw: string | undefined): string {
   return token;
 }
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const readOnly = relaxedBool(env.DO_MCP_READ_ONLY);
+type Env = Record<string, string | undefined>;
 
-  const list = (raw: string | undefined) => [...new Set((raw ?? "").split(",").map(t => t.trim()).filter(Boolean))];
-  const mutationAllowedTags = list(env.DO_MCP_MUTATION_TAGS);
-  for (const t of mutationAllowedTags) {
-    if (!TAG_RE.test(t)) throw new Error(`DO_MCP_MUTATION_TAGS: invalid tag "${t}" (letters, digits, ':', '_' and '-' only)`);
-  }
-  // Prefixes match case-insensitively, so "MCP-" and "mcp-" are the same prefix.
-  const mutationAllowedNamePrefixes = list(env.DO_MCP_MUTATION_NAME_PREFIXES).filter((p, i, all) => all.findIndex(q => q.toLowerCase() === p.toLowerCase()) === i);
-  for (const p of mutationAllowedNamePrefixes) {
-    if (!PREFIX_RE.test(p)) throw new Error(`DO_MCP_MUTATION_NAME_PREFIXES: invalid prefix "${p}" (3 to 63 characters: letters, digits, '.', '_' and '-', starting with a letter or digit)`);
-  }
-  const dnsDomains = [...new Set(list(env.DO_MCP_DNS_DOMAINS).map(d => d.toLowerCase().replace(/\.$/, "")))];
-  for (const d of dnsDomains) {
-    if (!DOMAIN_RE.test(d)) throw new Error(`DO_MCP_DNS_DOMAINS: invalid domain "${d}"`);
-  }
-  if (mutationAllowedTags.length === 0 && mutationAllowedNamePrefixes.length === 0 && dnsDomains.length === 0 && !readOnly) {
+/** A comma-separated variable: trimmed, empty entries dropped, de-duplicated, and every entry checked. */
+function list(env: Env, name: string, valid: RegExp, what: string, normalise = (v: string) => v): string[] {
+  const values = [...new Set((env[name] ?? "").split(",").map(v => normalise(v.trim())).filter(Boolean))];
+  for (const v of values) if (!valid.test(v)) throw new Error(`${name}: invalid ${what} "${v}"`);
+  return values;
+}
+
+export function loadConfig(env: Env = process.env): Config {
+  const readOnly = relaxedBool(env.DO_MCP_READ_ONLY);
+  const TAG = "tag (letters, digits, ':', '_' and '-' only)";
+
+  const mutationAllowedTags = list(env, "DO_MCP_MUTATION_TAGS", TAG_RE, TAG);
+  const mutationAllowedNamePrefixes = list(env, "DO_MCP_MUTATION_NAME_PREFIXES", PREFIX_RE, "prefix (3 to 63 characters: letters, digits, '.', '_' and '-', starting with a letter or digit)")
+    // prefixes match case-insensitively, so "MCP-" and "mcp-" are the same prefix
+    .filter((p, i, all) => all.findIndex(q => q.toLowerCase() === p.toLowerCase()) === i);
+  const dnsDomains = list(env, "DO_MCP_DNS_DOMAINS", DOMAIN_RE, "domain", d => d.toLowerCase().replace(/\.$/, ""));
+  if (mutationAllowedTags.length + mutationAllowedNamePrefixes.length + dnsDomains.length === 0 && !readOnly) {
     throw new Error("DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (or DO_MCP_DNS_DOMAINS) is required (comma-separated lists), unless read-only");
   }
 
-  const protectedTags = list(env.DO_MCP_PROTECTED_TAGS);
-  for (const t of protectedTags) {
-    if (!TAG_RE.test(t)) throw new Error(`DO_MCP_PROTECTED_TAGS: invalid tag "${t}" (letters, digits, ':', '_' and '-' only)`);
-    if (mutationAllowedTags.includes(t)) throw new Error(`"${t}" is in both DO_MCP_MUTATION_TAGS and DO_MCP_PROTECTED_TAGS; a tag can't be both`);
-  }
+  const protectedTags = list(env, "DO_MCP_PROTECTED_TAGS", TAG_RE, TAG);
+  const both = protectedTags.find(t => mutationAllowedTags.includes(t));
+  if (both) throw new Error(`"${both}" is in both DO_MCP_MUTATION_TAGS and DO_MCP_PROTECTED_TAGS; a tag can't be both`);
 
-  const allowedSizes = list(env.DO_MCP_ALLOWED_SIZES);
-  for (const z of allowedSizes) {
-    if (!SIZE_RE.test(z)) throw new Error(`DO_MCP_ALLOWED_SIZES: invalid size slug "${z}"`);
-  }
+  const allowedSizes = list(env, "DO_MCP_ALLOWED_SIZES", SIZE_RE, "size slug");
 
-  let maxVolumeGb: number | undefined;
   const rawMax = env.DO_MCP_MAX_VOLUME_GB?.trim();
-  if (rawMax) {
-    if (!/^\d{1,5}$/.test(rawMax) || +rawMax < 1 || +rawMax > 16_000) throw new Error("DO_MCP_MAX_VOLUME_GB must be a whole number of GiB from 1 to 16000");
-    maxVolumeGb = +rawMax;
-  }
+  if (rawMax && (!/^\d{1,5}$/.test(rawMax) || +rawMax < 1 || +rawMax > 16_000)) throw new Error("DO_MCP_MAX_VOLUME_GB must be a whole number of GiB from 1 to 16000");
+  const maxVolumeGb = rawMax ? +rawMax : undefined;
 
   const vpcUuid = env.DO_MCP_VPC_UUID?.trim() || undefined;
   if (vpcUuid !== undefined && !UUID_RE.test(vpcUuid)) throw new Error("DO_MCP_VPC_UUID must be a UUID");
@@ -96,5 +89,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error("DO_MCP_VPC_UUID is still the README's all-zero placeholder. Put your VPC's UUID there, or remove the variable.");
   }
 
-  return { mutationAllowedTags, mutationAllowedNamePrefixes, dnsDomains, protectedTags, allowedSizes, maxVolumeGb, vpcUuid, allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true), readOnly };
+  return {
+    mutationAllowedTags,
+    mutationAllowedNamePrefixes,
+    dnsDomains,
+    protectedTags,
+    allowedSizes,
+    maxVolumeGb,
+    vpcUuid,
+    allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true),
+    readOnly,
+  };
 }

@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { isIP } from "node:net";
 import { path } from "../do-api.js";
-import { ToolError } from "../errors.js";
+import { ToolError, rejected } from "../errors.js";
 import * as s from "../schemas.js";
-import { defineTool, type ToolContext } from "./types.js";
+import { defineTool, getTool, listTool, type ToolContext } from "./types.js";
 
 // Domains can't be tagged, so DNS uses its own allowlist: records may be changed only in a domain (zone) listed in
 // DO_MCP_DNS_DOMAINS, matched exactly and case-insensitively. Inside an allowed zone every record is fair game except
@@ -73,15 +73,15 @@ function checkRecord(r: Rec): void {
 /** The zone's own SOA and apex NS records are DigitalOcean's and keep the domain online. */
 function assertNotZoneCore(r: { type: string; name: string }, desc: string): void {
   if (r.type === "SOA" || (r.type === "NS" && r.name === "@")) {
-    throw new ToolError(`Mutation rejected: ${desc} is the domain's own ${r.type} record; changing it can take the whole domain offline`);
+    throw rejected(`${desc} is the domain's own ${r.type} record; changing it can take the whole domain offline`);
   }
 }
 
 function assertDnsDomain(ctx: ToolContext, domain: string): string {
   const d = domain.toLowerCase().replace(/\.$/, "");
   if (!ctx.config.dnsDomains.includes(d)) {
-    throw new ToolError(
-      `Mutation rejected: ${d} is not in DO_MCP_DNS_DOMAINS. ${ctx.config.dnsDomains.length > 0 ? `Allowed domains: ${ctx.config.dnsDomains.join(", ")}` : "No domains are allowed on this server."}`,
+    throw rejected(
+      `${d} is not in DO_MCP_DNS_DOMAINS. ${ctx.config.dnsDomains.length > 0 ? `Allowed domains: ${ctx.config.dnsDomains.join(", ")}` : "No domains are allowed on this server."}`,
     );
   }
   return d;
@@ -97,20 +97,8 @@ async function getRecord(ctx: ToolContext, domain: string, id: number): Promise<
 const ALLOWLIST = "The domain must be listed in DO_MCP_DNS_DOMAINS (see get_mutation_policy). The domain's own SOA and apex NS records can't be touched.";
 
 export const tools = [
-  defineTool({
-    name: "list_domains",
-    readOnly: true,
-    description: "List all domains managed in the account",
-    schema: z.strictObject({ ...s.paging }),
-    run: (a, ctx) => ctx.api.get("/domains", { page: a.page, per_page: a.per_page }),
-  }),
-  defineTool({
-    name: "get_domain",
-    readOnly: true,
-    description: "Get details for a specific domain",
-    schema: z.strictObject({ name: s.hostname.describe("Domain name, e.g. example.com") }),
-    run: ({ name }, ctx) => ctx.api.get(path`/domains/${name}`),
-  }),
+  listTool("list_domains", "List all domains managed in the account", "/domains"),
+  getTool("get_domain", "Get details for a specific domain", z.strictObject({ name: s.hostname.describe("Domain name, e.g. example.com") }), a => path`/domains/${a.name}`),
   defineTool({
     name: "list_domain_records",
     readOnly: true,
@@ -121,21 +109,14 @@ export const tools = [
       name: s.hostname.optional().describe("Filter by fully qualified record name, e.g. www.example.com"),
       ...s.paging,
     }),
-    run: (a, ctx) =>
-      ctx.api.get(path`/domains/${a.domain}/records`, {
-        page: a.page,
-        per_page: a.per_page,
-        ...(a.type ? { type: a.type } : {}),
-        ...(a.name ? { name: a.name } : {}),
-      }),
+    run: ({ domain, ...query }, ctx) => ctx.api.get(path`/domains/${domain}/records`, query),
   }),
-  defineTool({
-    name: "get_domain_record",
-    readOnly: true,
-    description: "Get a specific DNS record",
-    schema: z.strictObject({ domain: s.hostname.describe("Domain name"), record_id: s.intId("DNS record ID") }),
-    run: ({ domain, record_id }, ctx) => ctx.api.get(path`/domains/${domain}/records/${record_id}`),
-  }),
+  getTool(
+    "get_domain_record",
+    "Get a specific DNS record",
+    z.strictObject({ domain: s.hostname.describe("Domain name"), record_id: s.intId("DNS record ID") }),
+    a => path`/domains/${a.domain}/records/${a.record_id}`,
+  ),
 
   defineTool({
     name: "create_domain_record",

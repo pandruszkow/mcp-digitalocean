@@ -315,8 +315,8 @@ describe("read tools for the new flows", () => {
     await t.call("list_images", { private: true, tag_name: "ai-managed" });
     await t.call("list_images", { private: false });
     assert.deepEqual(t.calls.map(c => c.path), [
-      "/v2/images?page=1&per_page=50&type=distribution",
-      "/v2/images?page=1&per_page=50&private=true&tag_name=ai-managed",
+      "/v2/images?type=distribution&page=1&per_page=50",
+      "/v2/images?private=true&tag_name=ai-managed&page=1&per_page=50",
       "/v2/images?page=1&per_page=50",
     ]);
     assert.match(text(await t.call("list_images", { type: "backup" })), /Invalid arguments/);
