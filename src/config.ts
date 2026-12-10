@@ -16,7 +16,7 @@ export interface Config {
   spacesSecret?: string;
   /** Default region for Spaces calls that don't name one, e.g. nyc3. */
   spacesRegion?: string;
-  /** Buckets that may be changed (and read), in addition to those whose name has a permitted prefix. */
+  /** Buckets that may be changed, in addition to those whose name has a permitted prefix. */
   spacesBuckets: string[];
   /** If set, every created Droplet is placed in this VPC; the model cannot choose one. */
   vpcUuid?: string;

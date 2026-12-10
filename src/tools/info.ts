@@ -18,7 +18,7 @@ export const tools = [
       "may be changed if it carries a listed tag (exact, case-sensitive) OR its name starts with a listed prefix (case-insensitive). protected_tags win over both: " +
       "a resource carrying one is never changed. A new resource needs a listed tag or a prefixed name, and every tag you give it must be listed. A firewall is " +
       "judged by the Droplets it applies to; only an empty one counts as yours by its name. DNS records may be changed only in dns_domains. " +
-      "A Spaces bucket's objects may be read or changed if the bucket's name has a listed prefix or it is in spaces_buckets. " +
+      "A Spaces bucket's objects may be changed if the bucket's name has a listed prefix or it is in spaces_buckets. " +
       "allowed_droplet_sizes and max_volume_gb are null when unrestricted.",
     readOnly: true,
     schema: z.strictObject({}),

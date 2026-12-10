@@ -6,9 +6,8 @@ import { MAX_PUT_BYTES, SpacesApi, validKey } from "../spaces.js";
 import { defineTool, type ToolContext } from "./types.js";
 
 // Spaces (object storage). Buckets can't be tagged, so a bucket is permitted if its name starts with a permitted
-// prefix or it is listed in DO_MCP_SPACES_BUCKETS. Listing buckets and object names is free, like every other read.
-// Object CONTENTS are not metadata: production buckets hold backups and secrets, and an agent that can read them and
-// also start a Droplet with user_data could ship them anywhere. So reading an object is gated like a write.
+// prefix or it is listed in DO_MCP_SPACES_BUCKETS. Reads (buckets, object names, object contents) are unrestricted,
+// like every other read; only writes are gated.
 
 const bucket = z.string().regex(BUCKET_RE, "3 to 63 lowercase letters, digits and '-'").describe("Bucket name");
 const key = z.string().refine(validKey, "1 to 1024 bytes, no control characters, and no empty, '.' or '..' path segments").describe("Object key, e.g. reports/2026/summary.txt");
@@ -28,7 +27,7 @@ export const tools = [
   defineTool({
     name: "list_buckets",
     readOnly: true,
-    description: "List Spaces buckets. Their contents can only be read or changed in permitted buckets (see get_mutation_policy).",
+    description: "List Spaces buckets. Any bucket can be read; only permitted buckets can be changed (see get_mutation_policy).",
     schema: z.strictObject({ region }),
     run: (a, ctx) => {
       const { api, region } = spaces(ctx, a.region);
@@ -58,10 +57,9 @@ export const tools = [
   defineTool({
     name: "get_object",
     readOnly: true,
-    description: `Read an object as text (up to 256 KiB; larger or binary objects are described, not returned). ${GATE}`,
+    description: "Read an object as text (up to 256 KiB; larger or binary objects are described, not returned). Works in any bucket.",
     schema: z.strictObject({ bucket, key, region }),
     run: (a, ctx) => {
-      assertBucketPermitted(ctx.config, a.bucket);
       const { api, region } = spaces(ctx, a.region);
       return api.getObject(region, a.bucket, a.key);
     },

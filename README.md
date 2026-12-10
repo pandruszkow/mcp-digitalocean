@@ -18,7 +18,7 @@ There isn't one. `npm exec` fetches the repo from GitHub, compiles it and runs i
 | `DO_MCP_DNS_DOMAINS` | no | Comma-separated domains whose DNS records the model may create, change and delete, e.g. `example.com`. Matched exactly and case-insensitively, so `example.com` doesn't open `sub.example.com` or `evil-example.com`; list each zone you mean. Domains can't be tagged, so this list is the only gate for DNS. |
 | `DO_MCP_SPACES_KEY`, `DO_MCP_SPACES_SECRET` | for Spaces | A Spaces access key and its secret (Spaces uses its own keys, not the API token). Both or neither; without them the Spaces tools refuse. If your account can limit a key to particular buckets, do that too. |
 | `DO_MCP_SPACES_REGION` | no | Default region for Spaces calls that don't name one, e.g. `ams3`. |
-| `DO_MCP_SPACES_BUCKETS` | no | Comma-separated buckets whose objects the model may read and change, on top of buckets whose name starts with a permitted prefix. Buckets can't be tagged, so names are the gate. |
+| `DO_MCP_SPACES_BUCKETS` | no | Comma-separated buckets whose objects the model may change, on top of buckets whose name starts with a permitted prefix. Buckets can't be tagged, so names are the gate. |
 | `DO_MCP_PROTECTED_TAGS` | no | Comma-separated tags that mean "never touch", e.g. `do-not-delete`. A resource carrying one is never changed, whatever else matches, and nothing may be built from it. A firewall that reaches such a Droplet, even through a tag, is untouchable too. A tag can't be both permitted and protected. |
 | `DO_MCP_ALLOWED_SIZES` | no | Comma-separated Droplet size slugs `create_droplet` may use, e.g. `s-1vcpu-512mb-10gb,s-1vcpu-1gb`. Unset means any size, including GPU Droplets that cost tens of dollars an hour. |
 | `DO_MCP_MAX_VOLUME_GB` | no | The largest volume `create_volume` may make, in GiB (1 to 16000). Unset means DigitalOcean's own limit. |
@@ -76,7 +76,7 @@ GitHub's remote server does this with an `X-MCP-Readonly` request header. A head
 | SSH keys | yes | none |
 | Reserved IPs | yes | none |
 | Projects and their resources | yes | none |
-| Spaces (object storage) | list buckets and object names | read, write and delete objects, create and delete buckets, in permitted buckets |
+| Spaces (object storage) | yes: buckets, object names and contents | write and delete objects, create and delete buckets, in permitted buckets |
 | Account | yes | none |
 | This server's own policy | `get_mutation_policy` | none |
 
@@ -106,7 +106,7 @@ An agent can ask what it may touch with `get_mutation_policy`. It returns the pe
 
 **DNS goes by domain name.** A record can be created, changed or deleted only in a domain listed in `DO_MCP_DNS_DOMAINS`. Inside one, every record is fair game except the domain's own SOA and apex NS records: DigitalOcean manages those, and changing them can take the whole domain offline. That includes moving another NS record to the apex. Updates send only the fields that change, and every record is checked against its type first (an A record needs IPv4, an MX a priority, an SRV priority, port and weight, a CAA flags and tag), so a malformed record fails with a clear message instead of a DigitalOcean 422.
 
-**Spaces goes by bucket name.** Spaces (object storage) speaks the S3 API with its own keys, and a bucket can't be tagged, so a bucket is permitted if its name starts with a permitted prefix or it's listed in `DO_MCP_SPACES_BUCKETS`. Listing buckets and object names is free, like every other read. Object *contents* are different: production buckets hold backups and secrets, and an agent that could read them and also start a Droplet with `user_data` could send them anywhere. So `get_object` is gated like a write. Text up to 256 KiB comes back as text; anything larger or binary is described instead. Writes are text up to 1 MiB, every object and bucket is created private, and there's no way to make anything public or hand out a signed link. Object keys that a URL parser would rewrite (`..`, `.`, empty segments) are refused.
+**Spaces goes by bucket name.** Spaces (object storage) speaks the S3 API with its own keys, and a bucket can't be tagged, so a bucket is permitted if its name starts with a permitted prefix or it's listed in `DO_MCP_SPACES_BUCKETS`. Reads are unrestricted, like everywhere else: any bucket can be listed and any object read. Text up to 256 KiB comes back as text; anything larger or binary is described instead. Writes are text up to 1 MiB, every object and bucket is created private, and there's no way to make anything public or hand out a signed link. Object keys that a URL parser would rewrite (`..`, `.`, empty segments) are refused.
 
 **Resizing respects the cost ceilings.** `resize_droplet` only accepts allowed sizes and, because DigitalOcean only resizes a powered-off Droplet, tells the agent to shut it down first instead of passing on an opaque error. `disk: true` is offered but described as permanent. `resize_volume` can only grow a volume, up to `DO_MCP_MAX_VOLUME_GB`.
 
@@ -126,7 +126,7 @@ This is an application-level gate, not a sandbox. If this process or its token i
 * Droplet names, volume descriptions, DNS TXT records and so on end up in the model's context and can carry prompt injection. The gate limits what injected instructions can do. It doesn't stop them being read.
 * A permitted bucket is fully in reach: an injected instruction can overwrite or delete what's in it. Keep backups out of permitted buckets.
 * A listed DNS domain is fully in reach. An injected instruction can repoint its web records or its MX at an attacker, which can hijack mail and password resets. List only domains you'd let the agent break.
-* Reads are not redacted. The account email and SSH public keys are visible to the model.
+* Reads are not redacted. The account email, SSH public keys and the contents of every Spaces bucket the key can see are visible to the model. With `user_data` allowed, a model that reads a backup can also send it anywhere; if that matters, use a Spaces key limited to the buckets it should see.
 * Money is a blast radius too. Without `DO_MCP_ALLOWED_SIZES`, an injected instruction can start the largest GPU Droplet DigitalOcean sells. Without `DO_MCP_MAX_VOLUME_GB`, it can make a 16 TB volume. Your account's Droplet limit caps the count, not the price.
 * Every attempted change leaves one line on stderr, which MCP clients keep in the server's log: `mcp-digitalocean: audit <time> <tool> <id/name/image/size> -> ok | refused: … | failed: … | rejected: invalid arguments`. Only identifying fields of validated arguments are logged, never `user_data`, firewall rules or other bodies.
 

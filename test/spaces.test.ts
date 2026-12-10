@@ -73,7 +73,7 @@ describe("Spaces: config", () => {
   });
 });
 
-describe("Spaces: listing is free, contents and changes are gated", () => {
+describe("Spaces: reads are unrestricted, changes are gated", () => {
   test("list_buckets and list_objects parse the XML, including entities and paging", async () => {
     t = setup(router, SP);
     assert.deepEqual(JSON.parse(text(await t.call("list_buckets", {}))), [
@@ -84,13 +84,13 @@ describe("Spaces: listing is free, contents and changes are gated", () => {
     assert.deepEqual(r, { objects: [{ key: "notes/a & b.txt", size: 12, last_modified: "2026-12-01T10:00:00.000Z" }], folders: ["notes/old/"], next_cursor: "tok&2" });
     assert.equal(t.calls[1]!.path, "/prod-backups?list-type=2&prefix=notes%2F&delimiter=%2F&max-keys=100");
   });
-  test("get_object: text from a permitted bucket; refused without any request elsewhere", async () => {
+  test("get_object: reads any bucket, permitted or not", async () => {
     t = setup(router, SP);
     assert.deepEqual(JSON.parse(text(await t.call("get_object", { bucket: "mcp-scratch", key: "hello.txt" }))), {
       bucket: "mcp-scratch", key: "hello.txt", content_type: "text/plain", size: 11, last_modified: null, text: "hello world",
     });
-    assert.match(text(await t.call("get_object", { bucket: "prod-backups", key: "db.sql" })), /bucket prod-backups is not permitted/);
-    assert.equal(t.calls.length, 1);
+    await t.call("get_object", { bucket: "prod-backups", key: "db.sql" });
+    assert.deepEqual(sent(), ["GET ams3.digitaloceanspaces.com/mcp-scratch/hello.txt", "GET ams3.digitaloceanspaces.com/prod-backups/db.sql"]);
   });
   test("get_object: large or binary objects are described, not returned; missing ones give the S3 error", async () => {
     t = setup(router, SP);
@@ -131,7 +131,7 @@ describe("Spaces: listing is free, contents and changes are gated", () => {
     }
     assert.equal(t.calls.length, 3);
   });
-  test("read-only mode keeps listing and gated reads, and hides the writes", async () => {
+  test("read-only mode keeps every read and hides the writes", async () => {
     t = setup(router, { ...SP, DO_MCP_READ_ONLY: "true" });
     assert.equal((await t.call("get_object", { bucket: "mcp-scratch", key: "hello.txt" })).isError, undefined);
     assert.match(text(await t.call("put_object", { bucket: "mcp-scratch", key: "a", content: "x" })), /not available in read-only mode/);
