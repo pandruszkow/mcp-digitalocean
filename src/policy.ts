@@ -75,3 +75,12 @@ export function assertCreateAllowed(req: { name?: string; tags?: readonly string
     throw rejected(`resource must be created with at least one permitted tag${orName}. ${permitted(rules)}`);
   }
 }
+
+/** A bucket can't be tagged, so its name decides: a permitted prefix, or listed in DO_MCP_SPACES_BUCKETS. */
+export function assertBucketPermitted(config: Pick<Config, "mutationAllowedNamePrefixes" | "spacesBuckets">, bucket: string): void {
+  if (hasPermittedPrefix(bucket, config) || config.spacesBuckets.includes(bucket)) return;
+  throw rejected(
+    `bucket ${bucket} is not permitted: its name doesn't start with a permitted prefix and it isn't in DO_MCP_SPACES_BUCKETS. ` +
+      `Allowed buckets: ${config.spacesBuckets.join(", ") || "(none)"}. Permitted name prefixes: ${config.mutationAllowedNamePrefixes.join(", ") || "(none)"}`,
+  );
+}

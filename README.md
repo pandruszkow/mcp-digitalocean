@@ -13,9 +13,12 @@ There isn't one. `npm exec` fetches the repo from GitHub, compiles it and runs i
 | Variable | Required | Description |
 |---|---|---|
 | `DO_MCP_API_TOKEN` | yes | DigitalOcean personal access token. Use a scoped one, see below. |
-| `DO_MCP_MUTATION_TAGS` | one of the two, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Matched exactly, case-sensitively. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
-| `DO_MCP_MUTATION_NAME_PREFIXES` | one of the two, unless read-only | Comma-separated name prefixes the model may mutate, e.g. `mcp-,AI.Dev.`, for resources you can't tag from the web console. Matched case-insensitively at the start of the name, 3 to 63 characters of letters, digits, `.`, `_` and `-`. Independent of the tags: a resource is permitted if **either** matches. |
+| `DO_MCP_MUTATION_TAGS` | at least one allow-list, unless read-only | Comma-separated tags the model may mutate, e.g. `ai-managed,sandbox`. Letters, digits, `:`, `_` and `-`. Matched exactly, case-sensitively. Each tag grants rights on its own: a resource carrying only `sandbox` is just as deletable as one carrying both. |
+| `DO_MCP_MUTATION_NAME_PREFIXES` | at least one allow-list, unless read-only | Comma-separated name prefixes the model may mutate, e.g. `mcp-,AI.Dev.`, for resources you can't tag from the web console. Matched case-insensitively at the start of the name, 3 to 63 characters of letters, digits, `.`, `_` and `-`. Independent of the tags: a resource is permitted if **either** matches. |
 | `DO_MCP_DNS_DOMAINS` | no | Comma-separated domains whose DNS records the model may create, change and delete, e.g. `example.com`. Matched exactly and case-insensitively, so `example.com` doesn't open `sub.example.com` or `evil-example.com`; list each zone you mean. Domains can't be tagged, so this list is the only gate for DNS. |
+| `DO_MCP_SPACES_KEY`, `DO_MCP_SPACES_SECRET` | for Spaces | A Spaces access key and its secret (Spaces uses its own keys, not the API token). Both or neither; without them the Spaces tools refuse. If your account can limit a key to particular buckets, do that too. |
+| `DO_MCP_SPACES_REGION` | no | Default region for Spaces calls that don't name one, e.g. `ams3`. |
+| `DO_MCP_SPACES_BUCKETS` | no | Comma-separated buckets whose objects the model may read and change, on top of buckets whose name starts with a permitted prefix. Buckets can't be tagged, so names are the gate. |
 | `DO_MCP_PROTECTED_TAGS` | no | Comma-separated tags that mean "never touch", e.g. `do-not-delete`. A resource carrying one is never changed, whatever else matches, and nothing may be built from it. A firewall that reaches such a Droplet, even through a tag, is untouchable too. A tag can't be both permitted and protected. |
 | `DO_MCP_ALLOWED_SIZES` | no | Comma-separated Droplet size slugs `create_droplet` may use, e.g. `s-1vcpu-512mb-10gb,s-1vcpu-1gb`. Unset means any size, including GPU Droplets that cost tens of dollars an hour. |
 | `DO_MCP_MAX_VOLUME_GB` | no | The largest volume `create_volume` may make, in GiB (1 to 16000). Unset means DigitalOcean's own limit. |
@@ -51,7 +54,7 @@ It's `npm exec` and not `npx` on purpose. On npm 9 and 10.0 (Debian packages 9.2
 Or leave `DO_MCP_API_TOKEN` out of the config and export it in the shell that starts your MCP client.
 
 ## Read-only mode
-Read/write is the default. Pass `--read-only` and the server lists only the 25 read tools. The 26 that change something aren't just hidden: calling one anyway is refused before any request is made. Neither `DO_MCP_MUTATION_TAGS` nor `DO_MCP_MUTATION_NAME_PREFIXES` is needed in this mode.
+Read/write is the default. Pass `--read-only` and the server lists only the 28 read tools. The 30 that change something aren't just hidden: calling one anyway is refused before any request is made. Neither `DO_MCP_MUTATION_TAGS` nor `DO_MCP_MUTATION_NAME_PREFIXES` is needed in this mode.
 
 ```json
 "args": ["exec", "-y", "--", "git+https://github.com/pandruszkow/mcp-digitalocean.git", "--read-only"]
@@ -73,6 +76,7 @@ GitHub's remote server does this with an `X-MCP-Readonly` request header. A head
 | SSH keys | yes | none |
 | Reserved IPs | yes | none |
 | Projects and their resources | yes | none |
+| Spaces (object storage) | list buckets and object names | read, write and delete objects, create and delete buckets, in permitted buckets |
 | Account | yes | none |
 | This server's own policy | `get_mutation_policy` | none |
 
@@ -86,6 +90,8 @@ An agent can ask what it may touch with `get_mutation_policy`. It returns the pe
   "mutation_tags": ["ai-managed", "sandbox"],
   "mutation_name_prefixes": ["mcp-", "AI.Dev."],
   "dns_domains": [],
+  "spaces_buckets": [],
+  "spaces_configured": false,
   "protected_tags": ["do-not-delete"],
   "allowed_droplet_sizes": null,
   "max_volume_gb": null,
@@ -100,6 +106,8 @@ An agent can ask what it may touch with `get_mutation_policy`. It returns the pe
 
 **DNS goes by domain name.** A record can be created, changed or deleted only in a domain listed in `DO_MCP_DNS_DOMAINS`. Inside one, every record is fair game except the domain's own SOA and apex NS records: DigitalOcean manages those, and changing them can take the whole domain offline. That includes moving another NS record to the apex. Updates send only the fields that change, and every record is checked against its type first (an A record needs IPv4, an MX a priority, an SRV priority, port and weight, a CAA flags and tag), so a malformed record fails with a clear message instead of a DigitalOcean 422.
 
+**Spaces goes by bucket name.** Spaces (object storage) speaks the S3 API with its own keys, and a bucket can't be tagged, so a bucket is permitted if its name starts with a permitted prefix or it's listed in `DO_MCP_SPACES_BUCKETS`. Listing buckets and object names is free, like every other read. Object *contents* are different: production buckets hold backups and secrets, and an agent that could read them and also start a Droplet with `user_data` could send them anywhere. So `get_object` is gated like a write. Text up to 256 KiB comes back as text; anything larger or binary is described instead. Writes are text up to 1 MiB, every object and bucket is created private, and there's no way to make anything public or hand out a signed link. Object keys that a URL parser would rewrite (`..`, `.`, empty segments) are refused.
+
 **Resizing respects the cost ceilings.** `resize_droplet` only accepts allowed sizes and, because DigitalOcean only resizes a powered-off Droplet, tells the agent to shut it down first instead of passing on an opaque error. `disk: true` is offered but described as permanent. `resize_volume` can only grow a volume, up to `DO_MCP_MAX_VOLUME_GB`.
 
 **Things a request points at count too.** A numeric `image` on `create_droplet` or `rebuild_droplet`, a `snapshot_id` on `create_volume`, and the Droplet in `attach_volume`/`detach_volume` must each pass that same test. For attach and detach both sides are checked before anything is sent.
@@ -108,7 +116,7 @@ An agent can ask what it may touch with `get_mutation_policy`. It returns the pe
 
 **Firewalls are judged by what they reach.** A firewall isn't taggable. Its `tags` and `droplet_ids` choose the Droplets it applies to, and DigitalOcean's docs confirm that a tag also covers Droplets tagged later. The rule is about exposure: no change may alter the network rules of a Droplet that isn't permitted or is protected, including Droplets reached only through a tag. Creating or deleting a firewall, or changing its rules, affects everything it applies to, so all of that must be permitted. Adding or removing targets only affects the Droplets and tags being added or removed; the firewall's other targets keep exactly the rules they had. So an agent can attach its own Droplet to anyone's firewall, or take it off one that also covers production, but can't add or remove a production Droplet, and can't change the rules of a firewall that covers production. A firewall's own name never gets it past that. The name matters in one case only: a firewall that applies to nothing affects nobody yet, but whoever attaches it later gets its rules, so creating, deleting or editing an empty firewall needs a permitted name prefix. DigitalOcean's limits of 10 Droplets and 5 tags per firewall are checked up front.
 
-**Bodies are built field by field.** Nothing from the model is forwarded as-is, and unknown arguments are rejected, so `volumes`, `vpc_uuid` and friends can't be smuggled into a create. Identifiers are validated (integers, UUIDs, hostnames, fingerprints, IPs) and encoded as a single path segment, and the API client refuses any URL that isn't exactly `https://api.digitalocean.com/v2` plus the path it built.
+**Bodies come from strict schemas.** Every tool's arguments are validated against a schema that rejects unknown fields, and only what passes is sent, so `volumes`, `vpc_uuid` and friends can't be smuggled into a create. Identifiers are validated (integers, UUIDs, hostnames, fingerprints, IPs) and encoded as a single path segment, and the API client refuses any URL that isn't exactly `https://api.digitalocean.com/v2` plus the path it built.
 
 ## Security
 This is an application-level gate, not a sandbox. If this process or its token is compromised, the token's scopes are all that limits the damage.
@@ -116,6 +124,7 @@ This is an application-level gate, not a sandbox. If this process or its token i
 * A tagged Droplet is a foothold. It has internet access and can reach whatever its VPC reaches, and `user_data` is allowed by default, so the model can run code on it. Use a dedicated VPC and keep real workloads firewalled from it.
 * The permitted tags and prefixes are only as trustworthy as your account. Anyone or anything with DigitalOcean access can tag a production resource `ai-managed`, or rename it `mcp-prod`, and it becomes deletable here. Keep prefixes specific: a prefix like `web-` would put every matching resource in reach. Names aren't unique in DigitalOcean, which doesn't matter here because every call is by ID.
 * Droplet names, volume descriptions, DNS TXT records and so on end up in the model's context and can carry prompt injection. The gate limits what injected instructions can do. It doesn't stop them being read.
+* A permitted bucket is fully in reach: an injected instruction can overwrite or delete what's in it. Keep backups out of permitted buckets.
 * A listed DNS domain is fully in reach. An injected instruction can repoint its web records or its MX at an attacker, which can hijack mail and password resets. List only domains you'd let the agent break.
 * Reads are not redacted. The account email and SSH public keys are visible to the model.
 * Money is a blast radius too. Without `DO_MCP_ALLOWED_SIZES`, an injected instruction can start the largest GPU Droplet DigitalOcean sells. Without `DO_MCP_MAX_VOLUME_GB`, it can make a 16 TB volume. Your account's Droplet limit caps the count, not the price.
@@ -126,9 +135,23 @@ Create a custom-scope token and grant only what you use. DigitalOcean scopes can
 
 * Read: `account:read`, `droplet:read`, `block_storage:read`, `snapshot:read`, `block_storage_snapshot:read`, `image:read`, `firewall:read`, `domain:read`, `ssh_key:read`, `reserved_ip:read`, `project:read`, `tag:read`
 * Read, for picking sizes, regions and images and following actions: `sizes:read`, `regions:read`, `actions:read`
-* Write, only what you need: `droplet:create`, `droplet:delete`, `droplet:update` (power actions, snapshots, rebuilds and resizes), `block_storage:create`, `block_storage:delete`, `block_storage_action:create` (attach, detach and grow), `block_storage_snapshot:create` (volume snapshots), `snapshot:delete`, `image:delete`, `firewall:create`, `firewall:update` (rules and targets), `firewall:delete`, `domain:create`, `domain:update`, `domain:delete` (DNS records), `tag:create` (applying tags on create, and `tag_snapshot`)
+* Write, only what you need: `droplet:create`, `droplet:delete`, `droplet:update` (power actions, snapshots, rebuilds and resizes), `block_storage:create`, `block_storage:delete`, `block_storage_action:create` (attach, detach and grow), `block_storage_snapshot:create` (volume snapshots), `snapshot:delete`, `image:delete`, `firewall:create`, `firewall:update` (rules and targets), `firewall:delete`, `domain:create`, `domain:update`, `domain:delete` (DNS records; Spaces doesn't use the API token at all), `tag:create` (applying tags on create, and `tag_snapshot`)
 
 Don't grant database, Kubernetes, load balancer, VPC or app scopes. Nothing here needs them.
+
+## Code map
+```
+src/index.ts          entry point: arguments, config, the MCP server over stdio
+src/config.ts         every DO_MCP_* variable, validated at startup
+src/policy.ts         the rules, as pure functions: permitted tags and prefixes, protected tags, cost ceilings, buckets
+src/guards.ts         the rules applied to real resources: fetch, check, and follow a snapshot back to its source
+src/do-api.ts         the DigitalOcean API client: exact URLs only, no redirects, timeouts
+src/spaces.ts         the Spaces (S3) client: signing, XML, the same URL and redirect rules
+src/schemas.ts        argument validators shared by the tools
+src/tools/types.ts    defineTool (validation, read-only switch, audit log), listTool, getTool
+src/tools/*.ts        the tools, one file per area; info.ts holds the read-only lookups
+test/*.test.ts        offline tests against a mocked API; test/live/ runs against a real account
+```
 
 ## Development
 ```sh
@@ -142,7 +165,7 @@ To point an MCP client at your clone instead of GitHub, use `"command": "node"` 
 
 ## Tests
 ```sh
-npm test          # 180 offline tests: a mocked API, plus the real CLI run over stdio
+npm test          # 197 offline tests: a mocked API, plus the real CLI run over stdio
 npm run check     # typecheck src and tests
 ```
 
@@ -172,6 +195,7 @@ I tested this live with a limited-scope key on Linux. Reads, tagged creates, vol
 - [ ] **Any firewall write succeeding.** The key had no firewall scope, so `create_firewall`, `delete_firewall`, `add_firewall_rules`, `remove_firewall_rules`, `add_firewall_targets` and `remove_firewall_targets` have only been run against a mocked API. That includes whether DigitalOcean accepts the rule shape I send and the DELETE-with-a-body calls for removing rules and targets. The assumption the gate rests on, that a firewall's `tags` and `droplet_ids` choose the Droplets it applies to, is confirmed by DigitalOcean's docs, not by a live run.
 - [ ] **The snapshot, rebuild and resize tools** (`snapshot_droplet`, `snapshot_volume`, `rebuild_droplet`, `tag_snapshot`, `resize_droplet`, `resize_volume`), and snapshot provenance through `resource_id`, and `get_action`, `list_sizes`, `list_regions`, `list_images`. Offline tests only. The request shapes come from DigitalOcean's OpenAPI spec.
 - [ ] **DNS record writes** (`create_domain_record`, `update_domain_record`, `delete_domain_record`). Offline tests only; the request shapes, including PATCH for updates, come from DigitalOcean's spec.
+- [ ] **Spaces against real Spaces.** Offline tests only. The request signer reproduces AWS's published Signature V4 example, and that's a permanent test, but no request has reached `digitaloceanspaces.com`.
 - [ ] **Protected tags against a real account**, including the Droplet listing by tag that guards firewalls. Offline tests only.
 - [ ] `list_firewalls`, `get_firewall`, `list_reserved_ips`, `get_reserved_ip` returning data. I only saw the 403 passed through.
 - [ ] `reboot_droplet`, `power_on_droplet`, `power_off_droplet` completing. The key lacked `droplet:update`, so DigitalOcean answered 403 after the gate had allowed the call. `shutdown_droplet` was never called.

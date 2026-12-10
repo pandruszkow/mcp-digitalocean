@@ -11,6 +11,13 @@ export interface Config {
   maxVolumeGb?: number;
   /** Domains (DNS zones) whose records may be changed. Lowercase; matched exactly, case-insensitively. */
   dnsDomains: string[];
+  /** Spaces (S3) access key and secret; both or neither. Without them the Spaces tools refuse. */
+  spacesKey?: string;
+  spacesSecret?: string;
+  /** Default region for Spaces calls that don't name one, e.g. nyc3. */
+  spacesRegion?: string;
+  /** Buckets that may be changed (and read), in addition to those whose name has a permitted prefix. */
+  spacesBuckets: string[];
   /** If set, every created Droplet is placed in this VPC; the model cannot choose one. */
   vpcUuid?: string;
   /** Whether create_droplet may pass cloud-init `user_data`. Default true; set DO_MCP_ALLOW_USER_DATA=false to forbid it. */
@@ -60,6 +67,8 @@ function list(env: Env, name: string, valid: RegExp, what: string, normalise = (
   return values;
 }
 
+import { BUCKET_RE, SPACES_REGION_RE } from "./schemas.js";
+
 export function loadConfig(env: Env = process.env): Config {
   const readOnly = relaxedBool(env.DO_MCP_READ_ONLY);
   const TAG = "tag (letters, digits, ':', '_' and '-' only)";
@@ -69,9 +78,19 @@ export function loadConfig(env: Env = process.env): Config {
     // prefixes match case-insensitively, so "MCP-" and "mcp-" are the same prefix
     .filter((p, i, all) => all.findIndex(q => q.toLowerCase() === p.toLowerCase()) === i);
   const dnsDomains = list(env, "DO_MCP_DNS_DOMAINS", DOMAIN_RE, "domain", d => d.toLowerCase().replace(/\.$/, ""));
-  if (mutationAllowedTags.length + mutationAllowedNamePrefixes.length + dnsDomains.length === 0 && !readOnly) {
-    throw new Error("DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (or DO_MCP_DNS_DOMAINS) is required (comma-separated lists), unless read-only");
+  const spacesBuckets = list(env, "DO_MCP_SPACES_BUCKETS", BUCKET_RE, "bucket name");
+  if (mutationAllowedTags.length + mutationAllowedNamePrefixes.length + dnsDomains.length + spacesBuckets.length === 0 && !readOnly) {
+    throw new Error("DO_MCP_MUTATION_TAGS and/or DO_MCP_MUTATION_NAME_PREFIXES (or DO_MCP_DNS_DOMAINS, DO_MCP_SPACES_BUCKETS) is required (comma-separated lists), unless read-only");
   }
+
+  const spacesKey = env.DO_MCP_SPACES_KEY?.trim() || undefined;
+  const spacesSecret = env.DO_MCP_SPACES_SECRET?.trim() || undefined;
+  if (!spacesKey !== !spacesSecret) throw new Error("set both DO_MCP_SPACES_KEY and DO_MCP_SPACES_SECRET, or neither");
+  for (const [name, v] of [["DO_MCP_SPACES_KEY", spacesKey], ["DO_MCP_SPACES_SECRET", spacesSecret]] as const) {
+    if (v !== undefined && !/^[\x21-\x7e]+$/.test(v)) throw new Error(`${name} contains whitespace or non-printable characters`);
+  }
+  const spacesRegion = env.DO_MCP_SPACES_REGION?.trim() || undefined;
+  if (spacesRegion !== undefined && !SPACES_REGION_RE.test(spacesRegion)) throw new Error("DO_MCP_SPACES_REGION must be a Spaces region such as nyc3 or ams3");
 
   const protectedTags = list(env, "DO_MCP_PROTECTED_TAGS", TAG_RE, TAG);
   const both = protectedTags.find(t => mutationAllowedTags.includes(t));
@@ -96,6 +115,10 @@ export function loadConfig(env: Env = process.env): Config {
     protectedTags,
     allowedSizes,
     maxVolumeGb,
+    spacesKey,
+    spacesSecret,
+    spacesRegion,
+    spacesBuckets,
     vpcUuid,
     allowUserData: strictBool("DO_MCP_ALLOW_USER_DATA", env.DO_MCP_ALLOW_USER_DATA, true),
     readOnly,

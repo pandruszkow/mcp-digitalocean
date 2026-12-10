@@ -290,6 +290,8 @@ describe("cost ceilings", () => {
       mutation_tags: ["ai-managed"],
       mutation_name_prefixes: ["mcp-"],
       dns_domains: [],
+      spaces_buckets: [],
+      spaces_configured: false,
       protected_tags: ["do-not-delete"],
       allowed_droplet_sizes: ["s-1vcpu-1gb"],
       max_volume_gb: 50,
@@ -430,7 +432,7 @@ describe("audit log", () => {
       const all = c.lines.join("\n");
       assert.ok(!all.includes("SECRET-IN-CLOUD-INIT") && !all.includes("198.51.100.7"), all);
       const a = c.audit();
-      assert.match(a[0]!, /create_droplet name="mcp-x" image="ubuntu-24-04-x64" size="s-1vcpu-1gb" -> ok/);
+      assert.match(a[0]!, /create_droplet region="nyc3" name="mcp-x" image="ubuntu-24-04-x64" size="s-1vcpu-1gb" -> ok/);
       assert.match(a[1]!, /add_firewall_rules id="00000000-0000-0000-0000-000000000001" -> ok/);
       assert.match(a[2]!, /delete_droplet id=1 -> failed: DigitalOcean API error 500/);
       assert.match(a[3]!, /delete_droplet -> refused: read-only mode/);
